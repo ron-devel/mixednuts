@@ -4,7 +4,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 ## In progress
 
-- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Design draft only; nothing built yet.
+- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Design in progress; step 1 (one world that ticks, text only) is being built.
 
 ## Decisions
 

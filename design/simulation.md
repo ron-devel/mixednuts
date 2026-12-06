@@ -1,6 +1,6 @@
 # Simulation: a world that runs on its own
 
-**Status:** design draft, nothing built yet. This is the starting point for shaping the idea together; every number below is an estimate to revisit.
+**Status:** design draft; step 1 (below) is being built. This is the starting point for shaping the idea together; every number below is an estimate to revisit.
 
 ## The idea
 
@@ -113,10 +113,51 @@ For a simulation budget of **$50 a month** (half the monthly credits), all estim
 
 ## The website
 
-- **Live view:** the latest tick's prose, a map or scene of the world (drawn in the browser), who is where.
+- **Live view:** the latest tick's prose, a scene of the world (drawn in the browser), who is where.
 - **Characters:** click one to see their mind: private thoughts, intentions, memories. You see the plots before they happen.
 - **Chronicle:** chapters and ages, and the full archive to scroll back through.
 - **God panel:** interventions and the clock (login required).
+
+### The scene: a little diorama in three.js
+
+- **Look:** a model village on a table: low-poly, angled camera, soft shadows, day and night, weather. Simple shapes or free CC0 low-poly assets (for example Kenney's). Visually interesting, not AAA.
+- **Life between ticks:** each tick gives every character a short **plan** ("walk to the well, talk to Ana, go home"). The browser plays it out over the tick's interval: walking along paths, idling, turning to talk. So the world moves all the time, even though Claude thinks only every 20 minutes or so.
+- **Life-sim touches:** speech and thought bubbles with small icons above heads, a mood marker over each character, click someone to open their mind.
+- **All in the browser,** so it costs Cloudflare nothing. If three.js turns out to be too much at first, a 2D top-down map on a canvas is the fallback.
+
+## Archive, export and replay
+
+- **Everything is kept** in the world's database: every tick, thought, intention, dice roll, intervention, and every Claude call (see "Flight recorder").
+- **Export:** download a whole world as one JSON file.
+- **Replay:** the viewer plays an archive back with a timeline to scrub through. Claude doesn't answer the same way twice, so a replay plays back what happened rather than running it again. Starting a new world from the same seed gives a different story from the same beginning.
+
+## Character blogs
+
+Once a day, some main characters write a blog post in their own voice, from their own memories and with their own blind spots. Three characters describing the same week differently is half the fun. A few calls a day: cheap.
+
+## Pictures (Venice.ai)
+
+Now and then, generated pictures: a portrait when a character is born, one picture per chapter, illustrations for blog posts. Uses the owner's Venice.ai API credits; the key is a Cloudflare secret, and pictures are stored in Cloudflare R2. Prices and the API are still to be checked.
+
+## Seeds to start from
+
+A seed with tension built in makes a good world. Candidates:
+
+1. **The last ferry:** a small island learns the ferry stops running in 60 days. Who leaves, who stays, who sabotages the ferry?
+2. **Generation ship, year 212:** nobody alive has seen Earth. The ship's mind is quietly failing, and only the maintenance kid has noticed.
+3. **The neutral tavern:** an inn on the border between two kingdoms at war. Spies, deserters and smugglers share tables; the innkeeper's one rule is no blood indoors.
+4. **Winter at the station:** six researchers at a polar station at the start of six months of darkness, then a seventh arrives on the last flight, whom nobody ordered.
+5. **The animal village that just invented money:** cozy, funny, and secretly about economics. The magpie opens a bank.
+6. **Retired spies:** a seaside retirement home whose residents were all spies, on different sides. A new resident moves in.
+7. **Last month of runway:** a five-person startup with 30 days of cash. Loyalty, pivots, a buyer who might be lying.
+8. **The ghosts' house:** the characters are the ghosts of an old house, and a new family moves in. The ghosts disagree about what to do.
+
+## Developing it together
+
+- **Local loop:** `npm run dev` runs the Worker, Durable Objects and alarms on one machine with `wrangler dev`, including in a Claude cloud session, where a headless browser can screenshot the viewer and read its console. Claude runs in that loop need a Claude API key in the session's environment (as the variable `ANTHROPIC_API_KEY`); without one the placeholder narrator is used.
+- **Flight recorder:** each world records every Claude call (model, prompt, reply, tokens, cost, time taken, errors) next to its ticks. When something goes wrong on staging, export the world and hand it over: it says exactly what happened.
+- **Cloudflare's logs:** `wrangler.jsonc` turns on Workers Logs, so errors show up in the dashboard (**Workers & Pages → mixednuts → Logs**) to copy from. Later, a read-only Cloudflare API token would let a Claude session query them itself, and an Access service token would let it download exports from behind the login.
+- **No deploys from a session:** pushing to `staging` stays the only way anything goes live.
 
 ## Who can do what
 
@@ -156,10 +197,15 @@ The narrator's prose is most of the cost. To stay well inside the $100 monthly c
 
 ## Building it in steps
 
-1. **One world, text only:** a seed, a Durable Object, alarm ticks, a narrator-only tick (one Sonnet call), a page that shows the latest ticks live. Login on the admin path.
+1. **One world that ticks, text only:**
+   - The site gets a Worker next to its static files (Wrangler bundles it), keeping the staging look and version line from `CLAUDE.md`.
+   - One world in a Durable Object, with its archive and flight recorder in SQLite.
+   - An alarm ticks every N minutes; each tick is one narrator call. A placeholder narrator (no key, no cost) stands in until a Claude key is set; with one, the narrator is Claude Sonnet 5.5, and the world's bible is written by Claude from the seed.
+   - A page that shows the ticks arriving live, and an export button.
+   - Admin (seed, pause, resume, tick now) only for approved emails: the Worker checks Cloudflare Access's signed token itself, because Workers with static files don't receive `ctx.access`.
+   - A daily budget: the world pauses itself when the day's Claude spending reaches it.
 2. **Characters with their own minds:** intention calls on Haiku, private memories, the character view.
 3. **Memory layers:** chapters, ages, caching, the chronicle page.
 4. **Interventions:** the god panel.
-5. **Polish:** map or scene in the browser, several worlds, budget display.
-
-Before step 1 the site needs a Worker (today it only serves static files) and a build that can bundle it, keeping the staging look and version line described in `CLAUDE.md`.
+5. **The scene:** the three.js diorama with plans played out between ticks.
+6. **Extras:** character blogs, pictures, replay, several worlds.
