@@ -86,11 +86,16 @@ function addTick(tick) {
   $('ticks').prepend(tickItem(tick, true));
 }
 
-// Live updates, reconnecting after a dropped connection.
+// Live updates over a WebSocket, reconnecting after a dropped connection. Where the live connection can't
+// open (Cloudflare Access protecting a whole Worker blocks WebSockets), the page checks every 30 seconds instead.
 let retry = 1000;
+let live = false;
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/world/live`);
-  ws.onopen = () => (retry = 1000);
+  ws.onopen = () => {
+    retry = 1000;
+    live = true;
+  };
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.type === 'tick') addTick(message.tick);
@@ -99,10 +104,29 @@ function connect() {
     if (message.type !== 'status' && state?.me?.admin) load();
   };
   ws.onclose = () => {
+    live = false;
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 30_000);
   };
 }
+
+/** Without a live connection: fetch the world and add what's new. */
+async function poll() {
+  if (live || document.hidden) return;
+  try {
+    const view = await api(API);
+    if (!state || view.status.seed !== state.status.seed || view.status.ticks < state.status.ticks || view.me.admin) {
+      render(view);
+      return;
+    }
+    const shown = Math.max(0, ...[...document.querySelectorAll('#ticks li')].map((li) => Number(li.dataset.n)));
+    view.ticks.filter((t) => t.n > shown).reverse().forEach((t) => addTick(t));
+    showStatus(view.status);
+  } catch {
+    // Try again next time.
+  }
+}
+setInterval(poll, 30_000);
 
 // Admin buttons.
 async function admin(action, body = {}) {
