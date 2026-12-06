@@ -14,9 +14,15 @@ This repository is public: never commit keys, `.env` files, email addresses or o
 ## Deploying
 
 - **A push is the deploy.** Cloudflare builds the repository from GitHub: `main` is the real site, other branches (`staging`) get a preview address. Never run `wrangler deploy` from a session; Cloudflare is usually not reachable from the cloud container anyway.
-- `wrangler.jsonc`: the Worker's `name` must match the Cloudflare project; `assets.directory` is the folder served (today `public/`, with no build step). When a build step is added, point it at the build's output folder and update this file.
+- `wrangler.jsonc`: the Worker's `name` must match the Cloudflare project; `assets.directory` (`dist/`) is the folder served.
 - Cloudflare refuses single files over 25 MiB.
-- Before pushing, build and check the change in the headless browser where it matters. After pushing, tell the owner what to look at on staging.
+- Before pushing, run `npm test` and `npm run build`, and check the change in the headless browser where it matters. After pushing, tell the owner what to look at on staging.
+
+## Building
+
+- No framework yet: `npm run build` (`scripts/build.mjs`) copies `src/` to `dist/` and writes `dist/build.js` (`window.BUILD`: version, commit, branch, stage). `npm test` runs `scripts/*.test.mjs` with Node's test runner. `npm run dev` builds and serves with `wrangler dev`.
+- **Version** shown faint at the page's foot: `v<commit count> · <commit day> · <short hash>`. The build completes a shallow clone first; if it cannot, the number is left out rather than wrong.
+- **Staging is never mistaken for the real site:** a build from any known branch but `main` (or with the build variable `STAGE` set to a word) shows "mixednuts Staging" in the title, an orange badge and `favicon-staging.svg`; `STAGE=production` forces the real look; localhost shows "Local". The logic is `stageOf` in `scripts/stage.mjs` (tested), applied in `src/app.js`. Keep this when a framework replaces the build.
 
 ## Commit messages (ready for a changelog)
 

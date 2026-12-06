@@ -1,10 +1,9 @@
-// Cloudflare deployment: the files in public/ are served as a static site.
+// Cloudflare deployment: `npm run build` writes the site to dist/, which is served as static files.
 // "name" must match the project name in the Cloudflare dashboard.
-// When a build step is added, point "directory" at its output (e.g. ./dist).
 {
   "name": "mixednuts",
   "compatibility_date": "2026-11-01",
-  "assets": { "directory": "./public" },
+  "assets": { "directory": "./dist" },
   // Required by Cloudflare's build for preview deployments of branches.
   "previews": {}
 }

@@ -1,0 +1,11 @@
+{
+  "name": "mixednuts",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"scripts/*.test.mjs\"",
+    "dev": "npm run build && npx -y wrangler@4 dev"
+  }
+}
