@@ -27,7 +27,7 @@
   "previews": {
     "vars": {
       "TICK_MINUTES": "20",
-      "DAILY_BUDGET_USD": "0.5"
+      "DAILY_BUDGET_USD": "20"
     }
   }
 }

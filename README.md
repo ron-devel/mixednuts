@@ -35,4 +35,4 @@ Access applications (Zero Trust → Access → Applications), each with a policy
 - **Staging, simplest:** Workers & Pages → mixednuts → **Access** → Protect this Worker behind Access → **Previews only**, policy **Cloudflare account** (members of your Cloudflare account; this dialog offers no single emails). Its AUD tag is on the application it creates under Zero Trust → Access → Applications. Worker-level Access blocks WebSockets, so on staging the viewer checks for new hours every 30 seconds instead of live.
 - **Staging, with live updates:** instead, a self-hosted application for the staging hostname, with a policy Include → Emails.
 
-Not secret, in `wrangler.jsonc`: `TICK_MINUTES` (default tick interval for new worlds) and `DAILY_BUDGET_USD` (Claude spending per world per day before it pauses itself; $1 on the real site, $0.50 on staging).
+Not secret, in `wrangler.jsonc`: `TICK_MINUTES` (default tick interval for new worlds) and `DAILY_BUDGET_USD` (Claude spending per world per day before it pauses itself; $1 on the real site, $20 on staging for play-testing).
