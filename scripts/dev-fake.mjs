@@ -6,7 +6,12 @@ import { startFakeClaude } from './fake-claude.mjs';
 import { startFakeVenice } from './fake-venice.mjs';
 
 const fake = await startFakeClaude({ port: Number(process.env.FAKE_CLAUDE_PORT ?? 8788) });
-const venice = await startFakeVenice({ port: Number(process.env.FAKE_VENICE_PORT ?? 8789) });
+// FAKE_VENICE_DECLINE=word: the fake Venice declines any picture whose prompt has that word (to try refusals).
+const decline = process.env.FAKE_VENICE_DECLINE;
+const venice = await startFakeVenice({
+  port: Number(process.env.FAKE_VENICE_PORT ?? 8789),
+  respond: (r) => (decline && r.prompt.includes(decline) ? { error: 400, message: 'Fake refusal' } : null),
+});
 console.log(`Fake Claude on ${fake.url}, fake Venice on ${venice.url}`);
 const wrangler = spawn(
   'npx',

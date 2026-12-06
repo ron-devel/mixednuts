@@ -82,3 +82,19 @@ test('a moment is drawn from the place and the portraits, so faces stay the same
   await paint.moment({ apiKey: 'k', baseURL: fake.url }, bible, { ...moment, people: [] }, [], 'hour 13');
   assert.equal(fake.calls.at(-1).path, '/api/v1/image/generate', 'nothing to draw from: a plain picture');
 });
+
+test('a refusal is final for that subject; a busy or broken Venice is tried again later', async () => {
+  const { failureOf } = await import('./venice.js');
+  const want = { kind: 'portrait', subject: bible.characters[0].name };
+  respond = () => ({ error: 400, message: 'Content not allowed' });
+  assert.equal(failureOf((await paint({ apiKey: 'k', baseURL: fake.url }, bible, want)).record), 'declined');
+  respond = () => ({ violation: true });
+  assert.equal(failureOf((await paint({ apiKey: 'k', baseURL: fake.url }, bible, want)).record), 'declined');
+  respond = () => ({ error: 429, message: 'Slow down' });
+  assert.equal(failureOf((await paint({ apiKey: 'k', baseURL: fake.url }, bible, want)).record), 'passing');
+  respond = () => ({ error: 503 });
+  assert.equal(failureOf((await paint({ apiKey: 'k', baseURL: fake.url }, bible, want)).record), 'passing');
+  respond = () => ({ error: 402, message: 'Insufficient balance' });
+  assert.equal(failureOf((await paint({ apiKey: 'k', baseURL: fake.url }, bible, want)).record), 'account');
+  assert.equal(failureOf((await paint({ apiKey: 'k', baseURL: 'http://127.0.0.1:9/api/v1' }, bible, want)).record), 'passing');
+});

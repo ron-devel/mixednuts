@@ -80,6 +80,7 @@ async function draw({ apiKey, baseURL = 'https://api.venice.ai/api/v1' }, path, 
       body: JSON.stringify(body),
     });
     record.ms = Date.now() - started;
+    record.status = response.status;
     if (!response.ok) {
       const text = await response.text();
       let message = text.slice(0, 300);
@@ -93,6 +94,7 @@ async function draw({ apiKey, baseURL = 'https://api.venice.ai/api/v1' }, path, 
     }
     record.costUsd = record.price;
     if (response.headers.get('x-venice-is-content-violation') === 'true') {
+      record.status = 'content';
       record.error = 'Venice flagged the picture under its content policy';
       return null;
     }
@@ -111,6 +113,19 @@ async function draw({ apiKey, baseURL = 'https://api.venice.ai/api/v1' }, path, 
   } finally {
     delete record.price;
   }
+}
+
+/**
+ * Why a picture failed, to know whether to try again: 'declined' (Venice won't draw this subject, e.g. its
+ * content rules: final until an admin asks again), 'account' (key or balance: nothing can be drawn until fixed)
+ * or 'passing' (busy, down or unreachable: try again later).
+ */
+export function failureOf(record) {
+  const s = record.status;
+  if (s === 'content') return 'declined';
+  if (!s || s === 408 || s === 429 || s >= 500) return 'passing';
+  if (s === 401 || s === 402 || s === 403) return 'account';
+  return 'declined';
 }
 
 /** Draws a portrait or a place. Gives a record for the flight recorder and, on success, the picture. */

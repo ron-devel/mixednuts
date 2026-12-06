@@ -105,6 +105,8 @@ function renderChronicle(view) {
 function card(name, c, sheet, admin, portrait) {
   const div = el('div', null, `card ${c.status}`);
   if (portrait) div.append(pictureOf(portrait, `Portrait of ${name}`, 'portrait'));
+  const declined = admin && state?.status?.picturesDeclined?.[`portrait:${name}`];
+  if (declined) div.append(el('div', `No portrait: ${declined}`, 'small declined'));
   div.append(el('h3', name), el('div', `${sheet?.role ?? ''} · ${c.status === 'awake' ? c.mood : c.status}`, 'small'));
   div.append(el('div', `at ${c.location}`), el('div', `carries ${amounts(c.holdings)}`, 'small'));
   for (const [need, value] of Object.entries(c.needs ?? {})) div.append(needBar(need, value));

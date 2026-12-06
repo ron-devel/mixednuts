@@ -9,7 +9,10 @@ import { RECENT_TICKS } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { clockAt, initialState } from './rules.js';
 import { MOMENTS_PER_DAY, runHour } from './sim.js';
-import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, paint, paintMoment, picturesWanted } from './venice.js';
+import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
+
+/** Seconds between painting rounds while pictures are waiting (instead of waiting for the next hour). */
+const PAINT_AGAIN_MS = 20_000;
 
 /** The world that starts by itself when nobody has seeded one yet (placeholder minds, free). */
 export const DEMO_SEED = 'A fishing village the winter the lighthouse went dark';
@@ -116,13 +119,31 @@ export class World extends DurableObject {
     return '';
   }
 
-  /** Pictures the world wants and doesn't have yet (a subject that failed twice is skipped until asked again). */
+  /**
+   * Pictures Venice declined: { 'portrait:Pip': 'why' }. Kept until an admin presses Paint. (Worlds from before
+   * this kept a count of failures instead: two or more counts as declined.)
+   */
+  picturesDeclined() {
+    const declined = {};
+    for (const [key, f] of Object.entries(this.get('pictureFailures') ?? {})) {
+      if (typeof f === 'number' ? f >= 2 : f?.declined) declined[key] = typeof f === 'number' ? 'failed twice' : f.why;
+    }
+    return declined;
+  }
+
+  /** Pictures the world wants and doesn't have yet, leaving out the ones Venice declined. */
   picturesMissing() {
     const bible = this.get('bible');
     if (!bible) return [];
     const have = new Set(this.sql.exec('SELECT kind, subject FROM pictures').toArray().map((p) => `${p.kind}:${p.subject}`));
-    const failures = this.get('pictureFailures') ?? {};
-    return picturesWanted(bible).filter((w) => !have.has(`${w.kind}:${w.subject}`) && (failures[`${w.kind}:${w.subject}`] ?? 0) < 2);
+    const declined = this.picturesDeclined();
+    return picturesWanted(bible).filter((w) => !have.has(`${w.kind}:${w.subject}`) && !declined[`${w.kind}:${w.subject}`]);
+  }
+
+  /** Whether pictures are waiting to be painted (and may be, now). */
+  picturesWaiting() {
+    if (!this.get('pictures') || this.picturesBlocked()) return false;
+    return this.picturesMissing().length > 0 || (this.get('momentQueue') ?? []).length > 0;
   }
 
   venice() {
@@ -139,6 +160,7 @@ export class World extends DurableObject {
    * them), then the moments the narrator chose. Gives how many were painted.
    */
   async paintSome({ retryFailed = false } = {}) {
+    this.paintProgress = 0;
     if (!this.get('pictures') || this.painting) return 0;
     if (retryFailed) this.set('pictureFailures', {});
     const missing = this.picturesMissing().slice(0, PARALLEL_PICTURES);
@@ -157,11 +179,18 @@ export class World extends DurableObject {
       if (this.get('bible')?.title !== bible.title) return 0;
       const failures = this.get('pictureFailures') ?? {};
       let painted = 0;
+      let declined = 0;
       for (const [i, { record, picture }] of results.entries()) {
         this.recordCall(record, this.lastTick(), 'pictureSpend');
         const key = `${missing[i].kind}:${missing[i].subject}`;
         if (!picture) {
-          failures[key] = (failures[key] ?? 0) + 1;
+          // A declined subject isn't asked for again; anything else is tried again in a later round.
+          const failure = failureOf(record);
+          if (failure === 'declined') {
+            failures[key] = { declined: true, why: record.error };
+            declined++;
+            this.event('pictures', `Venice declined the ${missing[i].kind} of ${missing[i].subject}: ${record.error}`);
+          } else this.event('pictures', `${missing[i].kind} of ${missing[i].subject} not painted (${failure}, will try again): ${record.error}`);
           continue;
         }
         this.sql.exec(
@@ -172,6 +201,7 @@ export class World extends DurableObject {
       }
       this.set('pictureFailures', failures);
       if (painted) this.broadcast({ type: 'pictures' });
+      this.paintProgress = painted + declined;
       return painted;
     } finally {
       this.painting = false;
@@ -211,6 +241,7 @@ export class World extends DurableObject {
       const results = await Promise.all(batch.map((m) => paintMoment(venice, bible, m, this.referencesFor(m), `hour ${m.tick}`)));
       if (this.get('bible')?.title !== bible.title) return 0;
       let painted = 0;
+      let declined = 0;
       const retry = [];
       for (const [i, { record, picture }] of results.entries()) {
         const m = batch[i];
@@ -221,13 +252,16 @@ export class World extends DurableObject {
             new Date().toISOString(), 'moment', picture.subject, m.tick, picture.model, picture.prompt, picture.mime, picture.bytes,
           );
           painted++;
-        } else if ((m.tries ?? 0) < 1) retry.push({ ...m, tries: (m.tries ?? 0) + 1 });
-        else this.event('pictures', `gave up on the moment of hour ${m.tick}: ${record.error}`);
+        } else if (failureOf(record) === 'declined') {
+          declined++;
+          this.event('pictures', `Venice declined the moment of hour ${m.tick}: ${record.error}`);
+        } else retry.push(m);
       }
       // The queue may have grown while painting: keep what came in, then the ones to try once more.
       const latest = this.get('momentQueue') ?? [];
       this.set('momentQueue', [...latest.filter((m) => !batch.some((b) => b.tick === m.tick)), ...retry]);
       if (painted) this.broadcast({ type: 'pictures' });
+      this.paintProgress = painted + declined;
       return painted;
     } finally {
       this.painting = false;
@@ -317,15 +351,24 @@ export class World extends DurableObject {
       this.broadcast({ type: 'world' });
       return;
     }
+    // The alarm also wakes the world between hours to paint; an hour runs only when it's due.
+    const nextTickAt = this.get('nextTickAt');
+    const due = !nextTickAt || Date.now() >= Date.parse(nextTickAt) - 2_000;
     try {
-      if (this.get('status') === 'running') await this.runTick('clock');
+      if (this.get('status') === 'running' && due) await this.runTick('clock');
       await this.paintSome();
       await this.writeChronicle();
     } catch (error) {
       this.event('error', `tick failed: ${error?.message ?? error}`);
     } finally {
       // Always set the next alarm ourselves: the runtime retries a failed alarm only 6 times.
-      this.schedule();
+      if (due || this.get('status') !== 'running') this.schedule();
+      else this.ctx.storage.setAlarm(Date.parse(nextTickAt));
+      // Pictures still waiting, and this round got somewhere: another round soon, not at the next hour.
+      const next = this.get('nextTickAt');
+      if (next && this.paintProgress > 0 && this.picturesWaiting() && Date.parse(next) > Date.now() + PAINT_AGAIN_MS) {
+        this.ctx.storage.setAlarm(Date.now() + PAINT_AGAIN_MS);
+      }
       this.broadcast({ type: 'status', status: this.status() });
     }
   }
@@ -459,6 +502,7 @@ export class World extends DurableObject {
       pictureSpentTodayUsd: pictureSpend?.day === dayOf(new Date()) ? pictureSpend.usd : 0,
       pictureBudgetUsd: this.pictureBudgetUsd(),
       momentsWaiting: (this.get('momentQueue') ?? []).length,
+      picturesDeclined: this.picturesDeclined(),
       seeding: this.get('pendingSeed')?.seed ?? null,
       seedError: this.get('seedError'),
     };
