@@ -1,6 +1,9 @@
 // The simulation viewer: shows the world and its ticks, and new ticks live as they happen.
 // Text from the world (written by Claude) is always set as text, never as HTML.
+// The same page is the public viewer at /sim/ and, with admin controls, the admin page at /admin/.
 const $ = (id) => document.getElementById(id);
+const ADMIN = location.pathname.startsWith('/admin');
+const API = ADMIN ? '/admin/api/world' : '/api/world';
 let state = null;
 
 const el = (tag, text, className) => {
@@ -75,7 +78,7 @@ function render(view) {
 }
 
 async function load() {
-  render(await api('/api/world'));
+  render(await api(API));
 }
 
 function addTick(tick) {
@@ -105,7 +108,7 @@ function connect() {
 async function admin(action, body = {}) {
   $('admin-message').textContent = '…';
   try {
-    const result = await api(`/api/world/${action}`, { method: 'POST', body: JSON.stringify(body) });
+    const result = await api(`${API}/${action}`, { method: 'POST', body: JSON.stringify(body) });
     $('admin-message').textContent = action === 'tick' && !result.tick ? 'No tick (see the flight recorder).' : 'Done.';
     await load();
   } catch (error) {

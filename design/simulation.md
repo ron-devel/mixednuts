@@ -46,6 +46,26 @@ Claude does the thinking: characters decide what to do, and a narrator settles w
 
 Intentions are private, outcomes are shared, so secrets, lies and misunderstandings happen on their own.
 
+## Pressure: needs, resources, drives and goals
+
+A model left alone tends to be polite: conflicts soften, everyone gets along, things drift. Pressure written into the world keeps it moving, and gives the viewer something to show.
+
+**Kept by our code (hard facts, can't be talked away):**
+- **Resources:** food, firewood, money, medicine, boats, whatever the bible says matters, and who owns how much. They run down by rules each tick (people eat, fires burn), and scarcity is a seed's best friend (the last ferry, the long winter).
+- **Bodies:** hunger, tiredness, cold, health. They change by rules each tick; eating needs food you have.
+- **Countdowns:** deadlines from the seed ("the ferry stops in 60 days"), visible to everyone.
+
+**Kept as numbers, changed by the narrator (soft, with reasons):**
+- **Drives** per character, 0–10: ambition, faith, fear, pride, desire, loyalty, greed, curiosity…, chosen per world by the bible.
+- **Relationships** per pair: trust, affection, attraction, resentment, jealousy. Love triangles and grudges come out of these on their own.
+- Each tick the narrator may propose changes ("Ana's trust in Bram −2: he lied about the letter"). Our code clamps them, keeps the reason, and the history is visible.
+
+**Goals:** each character has a long goal (ambition) and a goal for today, and the bible makes some of them collide. Goals can be reached, abandoned or replaced.
+
+**Why both:** the model is good at *why* (motives, feelings, surprises) and bad at bookkeeping over hundreds of ticks; code is the opposite. Numbers keep the story consistent, and they drive the viewer: a mood marker over each head, a hunger icon, a relationship web.
+
+This belongs in step 2, together with characters having their own minds.
+
 ## The narrator is the game master
 
 Like a tabletop game master (a D&D dungeon master), the narrator is more than a writer. It has three jobs:
@@ -155,6 +175,7 @@ A seed with tension built in makes a good world. Candidates:
 ## Developing it together
 
 - **Local loop:** `npm run dev` runs the Worker, Durable Objects and alarms on one machine with `wrangler dev`, including in a Claude cloud session, where a headless browser can screenshot the viewer and read its console. Claude runs in that loop need a Claude API key in the session's environment (as the variable `ANTHROPIC_API_KEY`); without one the placeholder narrator is used.
+- **A fake Claude for tests:** a small local server that answers like the Claude API, pointed at by the real Claude code (the SDK's base URL). Its replies come from scripts, so tests can make characters do exactly what a test needs (a betrayal, a refusal, an API error, a slow reply), cost nothing, and still exercise the real request and parsing code. Real Claude runs are then only needed to judge the writing.
 - **Flight recorder:** each world records every Claude call (model, prompt, reply, tokens, cost, time taken, errors) next to its ticks. When something goes wrong on staging, export the world and hand it over: it says exactly what happened.
 - **Cloudflare's logs:** `wrangler.jsonc` turns on Workers Logs, so errors show up in the dashboard (**Workers & Pages → mixednuts → Logs**) to copy from. Later, a read-only Cloudflare API token would let a Claude session query them itself, and an Access service token would let it download exports from behind the login.
 - **No deploys from a session:** pushing to `staging` stays the only way anything goes live.
@@ -204,7 +225,7 @@ The narrator's prose is most of the cost. To stay well inside the $100 monthly c
    - A page that shows the ticks arriving live, and an export button.
    - Admin (seed, pause, resume, tick now) only for approved emails: the Worker checks Cloudflare Access's signed token itself, because Workers with static files don't receive `ctx.access`.
    - A daily budget: the world pauses itself when the day's Claude spending reaches it.
-2. **Characters with their own minds:** intention calls on Haiku, private memories, the character view.
+2. **Characters with their own minds, under pressure:** intention calls on Haiku, private memories, needs, resources, drives, relationships and goals, the character view. Tested with the fake Claude.
 3. **Memory layers:** chapters, ages, caching, the chronicle page.
 4. **Interventions:** the god panel.
 5. **The scene:** the three.js diorama with plans played out between ticks.

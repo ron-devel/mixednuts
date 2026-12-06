@@ -1,5 +1,6 @@
 // The Worker: serves the static site, and the simulation's API under /api/.
-// Reading a world is open to everyone; anything that changes it or may spend Claude credits needs an admin.
+// Watching a world (/api/) is open to everyone. Changing it, spending Claude credits, seeing secrets or the
+// flight recorder (/admin/api/) needs an admin; the admin page is /admin/.
 import { whoIs } from './admin.js';
 import { World } from './world.js';
 
@@ -23,34 +24,42 @@ async function bodyOf(request) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    const path = url.pathname.replace(/\/+$/, '');
+
+    // The admin page is the viewer page with admin controls; Cloudflare Access guards everything under /admin/.
+    if (path === '/admin') return env.ASSETS.fetch(new Request(new URL('/sim/', url), request));
+    if (!path.startsWith('/api/') && !path.startsWith('/admin/api/')) return env.ASSETS.fetch(request);
 
     // ctx.exports gives each staging Preview its own Durable Object storage, separate from the real site.
     const world = ctx.exports.World.getByName(WORLD_NAME);
-    const route = `${request.method} ${url.pathname.replace(/\/+$/, '')}`;
+    const route = `${request.method} ${path}`;
 
     try {
+      // Open to everyone: watching.
       if (route === 'GET /api/world/live') return world.fetch(request);
+      if (route === 'GET /api/world') return reply({ ...(await world.view({ admin: false })), me: { admin: false } });
 
+      // Admins only: everything under /admin/api/.
+      if (!path.startsWith('/admin/api/')) return reply({ error: 'Not found' }, 404);
       const me = await whoIs(request, env);
-      if (route === 'GET /api/me') return reply({ admin: me.admin, email: me.email, why: me.why });
-      if (route === 'GET /api/world') return reply({ ...(await world.view({ admin: me.admin })), me: { admin: me.admin, email: me.email } });
+      if (route === 'GET /admin/api/me') return reply({ admin: me.admin, email: me.email, why: me.why });
+      if (!me.admin) return reply({ error: `Admins only (${me.why}).` }, 403);
+      if (request.method === 'POST') await bodyOf(request.clone());
 
       const admin = {
-        'GET /api/world/export': async () => {
+        'GET /admin/api/world': async () => reply({ ...(await world.view({ admin: true })), me: { admin: true, email: me.email } }),
+        'GET /admin/api/world/export': async () => {
           const data = await world.exportAll();
           const name = `mixednuts-world-${data.meta.seedNumber ?? 'unknown'}-${data.exportedAt.slice(0, 19).replace(/[:T]/g, '-')}.json`;
           return reply(data, 200, { 'content-disposition': `attachment; filename="${name}"` });
         },
-        'POST /api/world/seed': async () => reply(await world.start({ ...(await bodyOf(request)), by: me.email })),
-        'POST /api/world/pause': async () => reply(await world.pause()),
-        'POST /api/world/resume': async () => reply(await world.resume()),
-        'POST /api/world/tick': async () => reply(await world.tickNow()),
-        'POST /api/world/speed': async () => reply(await world.setSpeed((await bodyOf(request)).tickMinutes)),
+        'POST /admin/api/world/seed': async () => reply(await world.start({ ...(await bodyOf(request)), by: me.email })),
+        'POST /admin/api/world/pause': async () => reply(await world.pause()),
+        'POST /admin/api/world/resume': async () => reply(await world.resume()),
+        'POST /admin/api/world/tick': async () => reply(await world.tickNow()),
+        'POST /admin/api/world/speed': async () => reply(await world.setSpeed((await bodyOf(request)).tickMinutes)),
       }[route];
       if (!admin) return reply({ error: 'Not found' }, 404);
-      if (!me.admin) return reply({ error: `Admins only (${me.why}).` }, 403);
-      if (request.method === 'POST') await bodyOf(request.clone());
       return await admin();
     } catch (error) {
       return reply({ error: String(error?.message ?? error) }, 400);

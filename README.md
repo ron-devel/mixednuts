@@ -19,15 +19,19 @@ The page's version (`v<number> · <day> · <commit>`) sits faintly in the bottom
 
 ## The simulation's settings in Cloudflare
 
+Watching (`/sim/`) is open to everyone. The admin page (`/admin/`) and its API (`/admin/api/`) need a Cloudflare Access login **and** an email listed in `ADMIN_EMAILS`: the Worker checks Access's signed token itself, so an address without Access in front can read worlds but never change them or spend credits.
+
 Nothing secret is in this repository. In the Cloudflare dashboard, **Workers & Pages → mixednuts → Settings → Variables and secrets**, add these as **secrets**, once for **Production** and once for **Previews Base** (staging). Base secrets only reach Previews created afterwards; for an existing one, use `npx wrangler preview secret put NAME --name staging`.
 
-| Secret | What it is |
-| --- | --- |
-| `ANTHROPIC_API_KEY` | A Claude API key. Without it, worlds use the free placeholder narrator. |
-| `ACCESS_TEAM_DOMAIN` | Your Zero Trust team domain, e.g. `yourteam.cloudflareaccess.com`. |
-| `ACCESS_AUD` | The Access application's audience tag (Zero Trust → Access → Applications → the app → Overview). |
-| `ADMIN_EMAILS` | Emails allowed to run worlds, separated by commas. |
+| Secret | What it is | Where to find it |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | A Claude API key. Without it, worlds use the free placeholder narrator. | platform.claude.com → API keys (best in a workspace of its own with a spend limit) |
+| `ACCESS_TEAM_DOMAIN` | Your Zero Trust team domain, e.g. `yourteam.cloudflareaccess.com`. | Zero Trust → Settings |
+| `ACCESS_AUD` | The audience tag of the Access application in front of this address. Production and staging have different applications, so different values. | Zero Trust → Access → Applications → the application → Overview |
+| `ADMIN_EMAILS` | Emails allowed to run worlds, separated by commas. | — |
 
-The admin parts also need a **Cloudflare Access** application in front of the site (Zero Trust → Access → Applications), with a policy allowing those emails, and Google or one-time PIN as login methods. The Worker checks the login itself as well, so an address without Access in front can read worlds but never change them or spend credits.
+Access applications (Zero Trust → Access → Applications), each with a policy allowing your emails:
+- **Real site:** a self-hosted application for `yourdomain/admin` and `yourdomain/admin/*` (only the admin part; the rest stays public).
+- **Staging:** protect the Worker's preview URLs (Workers & Pages → mixednuts → Settings → Domains); the whole staging address then needs a login, which is fine for a test site.
 
 Not secret, in `wrangler.jsonc`: `TICK_MINUTES` (default tick interval for new worlds) and `DAILY_BUDGET_USD` (Claude spending per world per day before it pauses itself; $1 on the real site, $0.50 on staging).
