@@ -9,6 +9,7 @@ import { RECENT_TICKS } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { initialState } from './rules.js';
 import { runHour } from './sim.js';
+import { DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, paint, picturesWanted } from './venice.js';
 
 /** The world that starts by itself when nobody has seeded one yet (placeholder minds, free). */
 export const DEMO_SEED = 'A fishing village the winter the lighthouse went dark';
@@ -31,6 +32,8 @@ export class World extends DurableObject {
         model TEXT, ms INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
         cache_write_tokens INTEGER, cost_usd REAL, stop_reason TEXT, error TEXT, request TEXT, reply TEXT);
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, detail TEXT);
+      CREATE TABLE IF NOT EXISTS pictures (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, subject TEXT,
+        model TEXT, prompt TEXT, mime TEXT, bytes BLOB);
     `);
     // Step 2 added what happened inside each hour.
     if (!this.sql.exec('PRAGMA table_info(ticks)').toArray().some((c) => c.name === 'detail')) {
@@ -65,7 +68,8 @@ export class World extends DurableObject {
     const b = Number(this.env.DAILY_BUDGET_USD);
     return Number.isFinite(b) ? b : 1;
   }
-  recordCall(record, tick) {
+  /** Keeps a call in the flight recorder and adds its cost to today's spend (`spendKey`: Claude's or pictures'). */
+  recordCall(record, tick, spendKey = 'spend') {
     const u = record.usage ?? {};
     this.sql.exec(
       `INSERT INTO calls (at, tick, purpose, model, ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -74,7 +78,7 @@ export class World extends DurableObject {
       u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, u.cache_creation_input_tokens ?? 0,
       record.costUsd ?? 0, record.stopReason ?? null, record.error ?? null, json(record.request), json(record.reply ?? null),
     );
-    if (record.costUsd) this.set('spend', addSpend(this.get('spend'), record.costUsd, new Date()));
+    if (record.costUsd) this.set(spendKey, addSpend(this.get(spendKey), record.costUsd, new Date()));
   }
   broadcast(message) {
     const text = json(message);
@@ -94,6 +98,85 @@ export class World extends DurableObject {
     return '';
   }
 
+  pictureBudgetUsd() {
+    const b = Number(this.env.DAILY_PICTURE_BUDGET_USD);
+    return Number.isFinite(b) ? b : 0.5;
+  }
+
+  /** Whether pictures may be painted now. Gives the reason if not. */
+  picturesBlocked() {
+    if (!this.env.VENICE_API_KEY) return 'no Venice API key is set';
+    if (overBudget(this.get('pictureSpend'), this.pictureBudgetUsd(), new Date())) return `today's picture budget ($${this.pictureBudgetUsd()}) is spent`;
+    return '';
+  }
+
+  /** Pictures the world wants and doesn't have yet (a subject that failed twice is skipped until asked again). */
+  picturesMissing() {
+    const bible = this.get('bible');
+    if (!bible) return [];
+    const have = new Set(this.sql.exec('SELECT kind, subject FROM pictures').toArray().map((p) => `${p.kind}:${p.subject}`));
+    const failures = this.get('pictureFailures') ?? {};
+    return picturesWanted(bible).filter((w) => !have.has(`${w.kind}:${w.subject}`) && (failures[`${w.kind}:${w.subject}`] ?? 0) < 2);
+  }
+
+  /** Paints a few missing pictures, if this world has pictures on. Gives how many were painted. */
+  async paintSome({ retryFailed = false } = {}) {
+    if (!this.get('pictures') || this.painting) return 0;
+    if (retryFailed) this.set('pictureFailures', {});
+    const missing = this.picturesMissing().slice(0, PARALLEL_PICTURES);
+    if (!missing.length) return 0;
+    const blocked = this.picturesBlocked();
+    if (blocked) {
+      this.event('pictures', `not painted: ${blocked}`);
+      return 0;
+    }
+    this.painting = true;
+    try {
+      const bible = this.get('bible');
+      const venice = {
+        apiKey: this.env.VENICE_API_KEY,
+        baseURL: this.env.VENICE_BASE_URL || undefined,
+        model: this.env.VENICE_IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
+      };
+      const results = await Promise.all(missing.map((want) => paint(venice, bible, want)));
+      // The world may have been replaced while the pictures were being painted.
+      if (this.get('bible')?.title !== bible.title) return 0;
+      const failures = this.get('pictureFailures') ?? {};
+      let painted = 0;
+      for (const [i, { record, picture }] of results.entries()) {
+        this.recordCall(record, this.lastTick(), 'pictureSpend');
+        const key = `${missing[i].kind}:${missing[i].subject}`;
+        if (!picture) {
+          failures[key] = (failures[key] ?? 0) + 1;
+          continue;
+        }
+        this.sql.exec(
+          'INSERT INTO pictures (at, kind, subject, model, prompt, mime, bytes) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          new Date().toISOString(), picture.kind, picture.subject, picture.model, picture.prompt, picture.mime, picture.bytes,
+        );
+        painted++;
+      }
+      this.set('pictureFailures', failures);
+      if (painted) this.broadcast({ type: 'pictures' });
+      return painted;
+    } finally {
+      this.painting = false;
+    }
+  }
+
+  /** One picture's bytes, for the Worker to serve. */
+  picture(id) {
+    const rows = this.sql.exec('SELECT mime, bytes FROM pictures WHERE id = ?', Number(id)).toArray();
+    return rows.length ? { mime: rows[0].mime, bytes: new Uint8Array(rows[0].bytes) } : null;
+  }
+
+  /** Which picture shows what: { portrait: { name: id }, place: { name: id } }, the latest of each. */
+  pictureIndex() {
+    const index = { portrait: {}, place: {} };
+    for (const p of this.sql.exec('SELECT id, kind, subject FROM pictures ORDER BY id').toArray()) (index[p.kind] ??= {})[p.subject] = p.id;
+    return index;
+  }
+
   // The clock.
   schedule(delayMs) {
     if (this.get('status') !== 'running') {
@@ -109,6 +192,7 @@ export class World extends DurableObject {
   async alarm() {
     try {
       if (this.get('status') === 'running') await this.runTick('clock');
+      await this.paintSome();
     } catch (error) {
       this.event('error', `tick failed: ${error?.message ?? error}`);
     } finally {
@@ -188,10 +272,11 @@ export class World extends DurableObject {
         },
         status: this.status(),
         ticks: recent.map(publicTick),
+        pictures: this.pictureIndex(),
       };
       return view;
     }
-    const view = { bible, state, status: this.status(), ticks: recent.map((t) => ({ ...t, detail: parse(t.detail) })) };
+    const view = { bible, state, status: this.status(), ticks: recent.map((t) => ({ ...t, detail: parse(t.detail) })), pictures: this.pictureIndex() };
     if (admin) {
       view.recentCalls = this.sql
         .exec('SELECT id, at, tick, purpose, model, ms, input_tokens, output_tokens, cost_usd, error FROM calls ORDER BY id DESC LIMIT 10')
@@ -203,6 +288,7 @@ export class World extends DurableObject {
 
   status() {
     const spend = this.get('spend');
+    const pictureSpend = this.get('pictureSpend');
     return {
       seed: this.get('seed'),
       narrator: this.get('narrator'),
@@ -213,6 +299,11 @@ export class World extends DurableObject {
       spentTodayUsd: spend?.day === dayOf(new Date()) ? spend.usd : 0,
       budgetUsd: this.budgetUsd(),
       claudeReady: !!this.env.ANTHROPIC_API_KEY,
+      pictures: !!this.get('pictures'),
+      picturesReady: !!this.env.VENICE_API_KEY,
+      picturesMissing: this.get('pictures') ? this.picturesMissing().length : 0,
+      pictureSpentTodayUsd: pictureSpend?.day === dayOf(new Date()) ? pictureSpend.usd : 0,
+      pictureBudgetUsd: this.pictureBudgetUsd(),
     };
   }
 
@@ -220,13 +311,14 @@ export class World extends DurableObject {
    * A new world from a seed, replacing the current one. With the Claude narrator, Claude writes the bible
    * first; if that fails, the current world is left as it was.
    */
-  async start({ seed, narrator = 'placeholder', tickMinutes, seedNumber, by = 'admin' }) {
+  async start({ seed, narrator = 'placeholder', tickMinutes, seedNumber, pictures = false, by = 'admin' }) {
     seed = String(seed ?? '').trim().slice(0, 2000);
     if (!seed) throw new Error('A seed is needed.');
     if (!['placeholder', 'claude'].includes(narrator)) throw new Error('Unknown narrator.');
     const minutes = Math.round(Number(tickMinutes ?? this.env.TICK_MINUTES ?? 20));
     if (!(minutes >= 1 && minutes <= 1440)) throw new Error('Tick every 1 to 1440 minutes.');
     if (this.busy) throw new Error('The world is busy; try again in a moment.');
+    if (pictures && !this.env.VENICE_API_KEY) throw new Error('Pictures need a Venice API key (VENICE_API_KEY).');
 
     this.busy = true;
     let bible;
@@ -245,7 +337,7 @@ export class World extends DurableObject {
     }
 
     // The previous world's ticks and calls go; today's spending is kept, so a new world can't reset the budget.
-    this.sql.exec('DELETE FROM ticks; DELETE FROM calls;');
+    this.sql.exec('DELETE FROM ticks; DELETE FROM calls; DELETE FROM pictures;');
     const number = Number.isInteger(seedNumber) ? seedNumber >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];
     this.set('seed', seed);
     this.set('seedNumber', number);
@@ -253,10 +345,12 @@ export class World extends DurableObject {
     this.set('bible', bible);
     this.set('state', initialState(bible));
     this.set('narrator', narrator);
+    this.set('pictures', !!pictures);
+    this.set('pictureFailures', {});
     this.set('tickMinutes', minutes);
     this.set('status', 'running');
     this.set('createdAt', new Date().toISOString());
-    this.event('seeded', `${by}: "${seed}" (${narrator}, every ${minutes} min, seed number ${number})`);
+    this.event('seeded', `${by}: "${seed}" (${narrator}${pictures ? ', with pictures' : ''}, every ${minutes} min, seed number ${number})`);
     this.schedule(5_000); // the first hour starts in a few seconds
     this.broadcast({ type: 'world' });
     return this.status();
@@ -295,6 +389,18 @@ export class World extends DurableObject {
     this.schedule();
     this.broadcast({ type: 'status', status: this.status() });
     return { tick, status: this.status() };
+  }
+
+  /** Paints missing pictures now (by hand), trying again the ones that failed. */
+  async paintNow() {
+    if (!this.get('pictures')) {
+      if (!this.env.VENICE_API_KEY) throw new Error('Pictures need a Venice API key (VENICE_API_KEY).');
+      this.set('pictures', true);
+      this.event('pictures', 'turned on by an admin');
+    }
+    const painted = await this.paintSome({ retryFailed: true });
+    this.broadcast({ type: 'status', status: this.status() });
+    return { painted, status: this.status() };
   }
 
   /** Everything, for download: the flight recorder included. */

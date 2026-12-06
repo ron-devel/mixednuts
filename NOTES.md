@@ -4,7 +4,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 ## In progress
 
-- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Steps 1 and 2 are built: characters decide on Haiku, the narrator referees on Sonnet, code keeps the books (resources, optional body needs, countdowns, drives, feelings, goals, memories). Tested against a fake Claude. Staging is set up (Access, secrets). Next: a first real Claude world on staging (the owner hasn't picked a seed yet), then step 3 (memory layers, caching).
+- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Steps 1 and 2 are built: characters decide on Haiku, the narrator referees on Sonnet, code keeps the books (resources, optional body needs, countdowns, drives, feelings, goals, memories). Tested against a fake Claude. Staging is set up (Access, secrets). Pictures from Venice: portraits and places are built (seed a world with "Portraits and places" on, after adding `VENICE_API_KEY`); moments drawn from the portraits come next. Next: a first real Claude world on staging (the owner hasn't picked a seed yet), then step 3 (memory layers, caching).
 
 ## Decisions
 
@@ -18,6 +18,10 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 - **Body needs only where survival is the point** (owner's call): the bible lists the needs a world tracks, usually none, so prompts stay short. Sleep stays in every world: it makes nights free.
 - **The placeholder minds' calls aren't recorded** in the flight recorder (they cost nothing and would only fill it); Claude's are, fake or real.
+
+- **Venice pictures:** Krea 2 Turbo by default ($0.04, private), its own daily budget ($3 on staging), kept in the world's SQLite. Only the art style and looks reach Venice.
+- **Staging budget raised to $20 a day** (owner's call: Max credits expiring, wanted real play-testing).
+- **This repository's cloud sessions use the environment "lyrical"**, which now also allows docs.venice.ai.
 
 ## Ideas for later
 

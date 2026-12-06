@@ -29,10 +29,11 @@ Nothing secret is in this repository. In the Cloudflare dashboard, **Workers & P
 | `ACCESS_TEAM_DOMAIN` | Your Zero Trust team domain, e.g. `yourteam.cloudflareaccess.com`. | Zero Trust → Settings |
 | `ACCESS_AUD` | The audience tag of the Access application in front of this address. Production and staging have different applications, so different values. | Zero Trust → Access → Applications → the application → Overview |
 | `ADMIN_EMAILS` | Emails allowed to run worlds, separated by commas. | — |
+| `VENICE_API_KEY` | Optional: a Venice.ai API key, for portraits of characters and pictures of places. | venice.ai → Settings → API |
 
 Access applications (Zero Trust → Access → Applications), each with a policy allowing your emails:
 - **Real site:** a self-hosted application for `yourdomain/admin` and `yourdomain/admin/*` (only the admin part; the rest stays public).
 - **Staging, simplest:** Workers & Pages → mixednuts → **Access** → Protect this Worker behind Access → **Previews only**, policy **Cloudflare account** (members of your Cloudflare account; this dialog offers no single emails). Its AUD tag is on the application it creates under Zero Trust → Access → Applications. Worker-level Access blocks WebSockets, so on staging the viewer checks for new hours every 30 seconds instead of live.
 - **Staging, with live updates:** instead, a self-hosted application for the staging hostname, with a policy Include → Emails.
 
-Not secret, in `wrangler.jsonc`: `TICK_MINUTES` (default tick interval for new worlds) and `DAILY_BUDGET_USD` (Claude spending per world per day before it pauses itself; $1 on the real site, $20 on staging for play-testing).
+Not secret, in `wrangler.jsonc`: `TICK_MINUTES` (default tick interval for new worlds), `DAILY_BUDGET_USD` (Claude spending per world per day before it pauses itself; $1 on the real site, $20 on staging for play-testing) and `DAILY_PICTURE_BUDGET_USD` (Venice spending per world per day; $0.50 and $3). Optional: `VENICE_IMAGE_MODEL` (default `krea-2-turbo`, $0.04 a picture; ids and prices at docs.venice.ai/models/image).

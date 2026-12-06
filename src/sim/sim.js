@@ -78,8 +78,17 @@ function needBar(need, value) {
 }
 
 /** One card per character: what anyone could see; for admins, their mind too. */
-function card(name, c, sheet, admin) {
+const pictureOf = (id, alt, className) => {
+  const img = el('img', null, className);
+  img.src = `/api/world/pictures/${id}`;
+  img.alt = alt;
+  img.loading = 'lazy';
+  return img;
+};
+
+function card(name, c, sheet, admin, portrait) {
   const div = el('div', null, `card ${c.status}`);
+  if (portrait) div.append(pictureOf(portrait, `Portrait of ${name}`, 'portrait'));
   div.append(el('h3', name), el('div', `${sheet?.role ?? ''} · ${c.status === 'awake' ? c.mood : c.status}`, 'small'));
   div.append(el('div', `at ${c.location}`), el('div', `carries ${amounts(c.holdings)}`, 'small'));
   for (const [need, value] of Object.entries(c.needs ?? {})) div.append(needBar(need, value));
@@ -108,7 +117,9 @@ function renderPeople(view) {
   const deadlines = (world.countdowns ?? []).map((cd) => `${cd.name}: ${cd.days} day${cd.days === 1 ? '' : 's'}`);
   $('stores').textContent = [`In common stores: ${amounts(world.stock)}`, ...deadlines].join(' · ');
   $('cards').replaceChildren(
-    ...Object.entries(world.characters).map(([name, c]) => card(name, c, bible.characters.find((x) => x.name === name), view.me.admin)),
+    ...Object.entries(world.characters).map(([name, c]) =>
+      card(name, c, bible.characters.find((x) => x.name === name), view.me.admin, view.pictures?.portrait?.[name]),
+    ),
   );
 }
 
@@ -126,7 +137,12 @@ function showStatus(status) {
     `${status.ticks} hours so far`,
     status.narrator === 'claude' ? 'minds by Claude' : 'placeholder minds',
   ];
-  if (state?.me?.admin) parts.push(`today $${status.spentTodayUsd.toFixed(3)} of $${status.budgetUsd}`);
+  if (state?.me?.admin) {
+    parts.push(`today $${status.spentTodayUsd.toFixed(3)} of $${status.budgetUsd}`);
+    if (status.pictures) {
+      parts.push(`pictures $${status.pictureSpentTodayUsd.toFixed(2)} of $${status.pictureBudgetUsd}${status.picturesMissing ? `, ${status.picturesMissing} to paint` : ''}`);
+    }
+  }
   $('status').textContent = parts.join(' · ');
   if (state?.me?.admin && document.activeElement !== $('speed')) $('speed').value = status.tickMinutes;
 }
@@ -138,6 +154,14 @@ function render(view) {
   $('title').textContent = bible.title;
   $('premise').textContent = bible.premise;
   $('places').replaceChildren(...bible.places.map((p) => el('li', `${p.name}: ${p.description}`)));
+  const placePictures = bible.places.filter((p) => view.pictures?.place?.[p.name]);
+  $('place-pictures').replaceChildren(
+    ...placePictures.map((p) => {
+      const figure = el('figure');
+      figure.append(pictureOf(view.pictures.place[p.name], p.name), el('figcaption', p.name));
+      return figure;
+    }),
+  );
   $('people').replaceChildren(
     ...bible.characters.map((c) => {
       const li = el('li', `${c.name}, ${c.role}. ${c.personality ?? ''}${c.goal ? ` Wants: ${c.goal}` : ''}`);
@@ -182,7 +206,7 @@ function connect() {
     const message = JSON.parse(event.data);
     if (message.type === 'tick') addTick(message.tick);
     if (message.type === 'status') showStatus(message.status);
-    if (message.type === 'world') load();
+    if (message.type === 'world' || message.type === 'pictures') load();
     if (message.type !== 'status' && state?.me?.admin) load();
   };
   ws.onclose = () => {
@@ -215,7 +239,12 @@ async function admin(action, body = {}) {
   $('admin-message').textContent = '…';
   try {
     const result = await api(`${API}/${action}`, { method: 'POST', body: JSON.stringify(body) });
-    $('admin-message').textContent = action === 'tick' && !result.tick ? 'No tick (see the flight recorder).' : 'Done.';
+    $('admin-message').textContent =
+      action === 'tick' && !result.tick
+        ? 'No tick (see the flight recorder).'
+        : action === 'paint'
+          ? `Painted ${result.painted} picture${result.painted === 1 ? '' : 's'}${result.status.picturesMissing ? `, ${result.status.picturesMissing} to go (press again, or they come with the next hours)` : ''}.`
+          : 'Done.';
     await load();
   } catch (error) {
     $('admin-message').textContent = error.message;
@@ -233,7 +262,7 @@ $('seed-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const seed = $('seed').value.trim() || $('seed').placeholder;
   if (!confirm(`Start a new world from "${seed}"? This one is replaced.`)) return;
-  admin('seed', { seed, narrator: $('narrator').value, tickMinutes: Number($('seed-minutes').value) });
+  admin('seed', { seed, narrator: $('narrator').value, tickMinutes: Number($('seed-minutes').value), pictures: $('seed-pictures').checked });
 });
 
 setInterval(() => state && showStatus(state.status), 1000);

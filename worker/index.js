@@ -38,6 +38,13 @@ export default {
       // Open to everyone: watching.
       if (route === 'GET /api/world/live') return world.fetch(request);
       if (route === 'GET /api/world') return reply({ ...(await world.view({ admin: false })), me: { admin: false } });
+      const pictureId = path.match(/^\/api\/world\/pictures\/(\d+)$/)?.[1];
+      if (request.method === 'GET' && pictureId) {
+        const picture = await world.picture(pictureId);
+        if (!picture) return reply({ error: 'Not found' }, 404);
+        // Ids are AUTOINCREMENT: never reused, even after a new world, so a picture never changes.
+        return new Response(picture.bytes, { headers: { 'content-type': picture.mime, 'cache-control': 'public, max-age=31536000, immutable' } });
+      }
 
       // Admins only: everything under /admin/api/.
       if (!path.startsWith('/admin/api/')) return reply({ error: 'Not found' }, 404);
@@ -57,6 +64,7 @@ export default {
         'POST /admin/api/world/pause': async () => reply(await world.pause()),
         'POST /admin/api/world/resume': async () => reply(await world.resume()),
         'POST /admin/api/world/tick': async () => reply(await world.tickNow()),
+        'POST /admin/api/world/paint': async () => reply(await world.paintNow()),
         'POST /admin/api/world/speed': async () => reply(await world.setSpeed((await bodyOf(request)).tickMinutes)),
       }[route];
       if (!admin) return reply({ error: 'Not found' }, 404);

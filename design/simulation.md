@@ -157,7 +157,12 @@ Once a day, some main characters write a blog post in their own voice, from thei
 
 ## Pictures (Venice.ai)
 
-Now and then, generated pictures: a portrait when a character is born, one picture per chapter, illustrations for blog posts. Uses the owner's Venice.ai API credits; the key is a Cloudflare secret, and pictures are stored in Cloudflare R2. Prices and the API are still to be checked.
+Uses the owner's Venice.ai API credits (key: the Cloudflare secret `VENICE_API_KEY`), with its own daily budget next to Claude's.
+
+- **Built: portraits and places.** A world seeded with pictures on gets a portrait of every character and a picture of every place, painted 4 at a time after each hour (or with the admin's Paint button). `worker/venice.js` calls `POST /api/v1/image/generate` with `return_binary`, `safe_mode` on (the site is public) and the model in `VENICE_IMAGE_MODEL` (default Krea 2 Turbo, $0.04 at 1K, "private": Venice keeps nothing). Pictures are kept in the world's own SQLite (a few MB a world) and served from `/api/world/pictures/<id>`.
+- **Consistency:** the bible has one art style for the world and a look for every character (written by Claude, nothing secret). Every picture prompt is built from those, and Venice never sees minds, secrets or the story.
+- **Prices (December 2026):** no image model is free on the API; the cheapest are $0.01 (Z-Image Turbo, Chroma), Krea 2 Turbo $0.04, Krea 3 $0.07. Edit models take reference pictures: `POST /api/v1/image/multi-edit` with several input images (e.g. Grok Imagine Edit $0.03, Krea 3 Edit $0.07 plus $0.025 per extra picture).
+- **Next: moments.** The narrator marks an hour worth a picture (a few a day at most), drawn with multi-edit from the portraits of the people in it and the picture of the place, so faces stay the same. Then chapters and blog illustrations. Hundreds of pictures would move to R2.
 
 ## Seeds to start from
 

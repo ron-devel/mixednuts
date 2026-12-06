@@ -19,6 +19,7 @@ export function placeholderBible(seed) {
     setting: 'A small place where everyone knows everyone, and not everything is said aloud.',
     tone: 'Quiet, curious, a little mysterious.',
     gameMasterStyle: 'Fair, by the dice.',
+    artStyle: 'Muted watercolour, cold winter light, northern fishing village, around 1900.',
     places: PLACES.map((name) => ({ name, description: 'Where people pass by and notice things.' })),
     needs: ['hunger'],
     resources: [
@@ -31,6 +32,7 @@ export function placeholderBible(seed) {
       name,
       role: r.pick(ROLES),
       personality: 'Careful with words, quick to notice.',
+      looks: `${r.pick(['Young', 'Middle-aged', 'Old'])}, ${r.pick(['dark hair', 'grey hair', 'red hair', 'fair hair'])}, in a ${r.pick(['wool coat', 'oilskin', 'knitted jumper', 'shawl'])}.`,
       goal: 'To get through the winter without owing anyone.',
       secret: 'Something they have never told anyone.',
       location: r.pick(PLACES),

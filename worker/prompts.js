@@ -17,6 +17,7 @@ Make it specific and alive, and build in pressure, so that stories happen on the
 - 4 to 6 characters. Every character has a secret, a long-term goal that pulls against someone else's, a starting place, a few belongings, and their drives on a scale of 0 to 10.
 - A few bonds between characters (trust, affection, attraction, resentment or jealousy, from -10 to 10) with a reason: old loves, grudges, debts.
 - 0 to 2 countdowns in days, if the seed has a deadline (the ferry stops in 60 days).
+- An art style for the world's pictures (portraits and places are painted from it): one line on medium, palette, light and era, chosen to fit the tone. And for every character, how they look: age, face, hair, build, clothes, nothing secret.
 Keep each description to one or two sentences. Use the exact same names everywhere.`;
 
 export const biblePrompt = (seed) => `The seed for this world:\n\n${seed}`;

@@ -17,6 +17,7 @@ const Bible = z.object({
   setting: z.string(),
   tone: z.string(),
   gameMasterStyle: z.string().describe('How the narrator should run this world: how gentle or harsh, how often to stir things up'),
+  artStyle: z.string().describe('One art direction for every picture of this world: medium, palette, light, era'),
   places: z.array(z.object({ name: z.string(), description: z.string() })),
   needs: z.array(z.enum(NEEDS)).describe('Bodily needs to track; empty unless survival is central'),
   resources: z.array(
@@ -36,6 +37,7 @@ const Bible = z.object({
       name: z.string(),
       role: z.string(),
       personality: z.string(),
+      looks: z.string().describe('How they look, for portraits: age, face, hair, build, clothes. Nothing secret'),
       goal: z.string().describe('Long-term goal'),
       secret: z.string(),
       location: z.string().describe('One of the places, by exact name'),

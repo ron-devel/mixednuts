@@ -17,6 +17,7 @@ const tinyBible = (needs = []) => ({
   setting: 'A rock in the sea.',
   tone: 'Tense.',
   gameMasterStyle: 'Harsh but fair.',
+  artStyle: 'Ink and wash.',
   places: [{ name: 'the lamp room', description: 'Up top.' }, { name: 'the kitchen', description: 'Down below.' }],
   needs,
   resources: [
@@ -26,8 +27,8 @@ const tinyBible = (needs = []) => ({
   drives: ['pride', 'fear'],
   countdowns: [{ name: 'The relief boat', days: 1, description: 'Someone comes to take over.' }],
   characters: [
-    { name: 'Ada', role: 'the head keeper', personality: 'Stern.', goal: 'Keep the light lit.', secret: 'She is going blind.', location: 'the lamp room', holdings: [{ resource: 'bread', amount: 2 }], drives: [{ name: 'pride', value: 8 }] },
-    { name: 'Tom', role: 'the new keeper', personality: 'Hungry.', goal: 'Take her job.', secret: 'He lied to get here.', location: 'the kitchen', holdings: [], drives: [] },
+    { name: 'Ada', role: 'the head keeper', personality: 'Stern.', looks: 'Grey bun, oilskin.', goal: 'Keep the light lit.', secret: 'She is going blind.', location: 'the lamp room', holdings: [{ resource: 'bread', amount: 2 }], drives: [{ name: 'pride', value: 8 }] },
+    { name: 'Tom', role: 'the new keeper', personality: 'Hungry.', looks: 'Thin, young.', goal: 'Take her job.', secret: 'He lied to get here.', location: 'the kitchen', holdings: [], drives: [] },
   ],
   bonds: [{ from: 'Tom', to: 'Ada', aspect: 'resentment', value: 2, why: 'She mocks him.' }],
 });
@@ -224,5 +225,6 @@ test('a bible written by Claude becomes a world', async () => {
   script = ({ kind }) => (kind === 'bible' ? tinyBible() : { error: 400 });
   const { record, result } = await claudeMinds({ apiKey: 'test', baseURL: fake.url }).writeBible('Two keepers');
   assert.equal(record.purpose, 'bible');
+  assert.equal(record.error, undefined);
   assert.equal(initialState(result).characters.Ada.holdings.bread, 2);
 });

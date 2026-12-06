@@ -19,7 +19,8 @@
   // are set in Cloudflare, never here.
   "vars": {
     "TICK_MINUTES": "20",
-    "DAILY_BUDGET_USD": "1"
+    "DAILY_BUDGET_USD": "1",
+    "DAILY_PICTURE_BUDGET_USD": "0.5"
   },
   // Errors and logs show up in the dashboard (Workers & Pages → mixednuts → Logs).
   "observability": { "enabled": true },
@@ -27,7 +28,8 @@
   "previews": {
     "vars": {
       "TICK_MINUTES": "20",
-      "DAILY_BUDGET_USD": "20"
+      "DAILY_BUDGET_USD": "20",
+      "DAILY_PICTURE_BUDGET_USD": "3"
     }
   }
 }

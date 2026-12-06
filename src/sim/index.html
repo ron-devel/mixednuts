@@ -18,6 +18,7 @@
       <section class="world">
         <h1 id="title">…</h1>
         <p id="premise" class="premise"></p>
+        <div id="place-pictures" class="place-pictures"></div>
         <details>
           <summary>Places and people</summary>
           <div class="cast">
@@ -39,6 +40,7 @@
           <button data-action="pause">Pause</button>
           <button data-action="resume">Resume</button>
           <button data-action="tick">Tick now</button>
+          <button data-action="paint" title="Venice: paint missing portraits and places">Paint</button>
           <label>Every <input id="speed" type="number" min="1" max="1440" /> min</label>
           <button data-action="speed">Set</button>
           <a href="/admin/api/world/export" download>Export</a>
@@ -54,6 +56,7 @@
               </select>
             </label>
             <label>Every <input id="seed-minutes" type="number" min="1" max="1440" value="20" /> min</label>
+            <label><input id="seed-pictures" type="checkbox" /> Portraits and places (Venice)</label>
             <button type="submit">Start world</button>
           </div>
         </form>
