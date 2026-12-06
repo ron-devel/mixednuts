@@ -14,7 +14,7 @@ Make it specific and alive, and build in pressure, so that stories happen on the
 - needs: which bodily needs the simulation tracks ("hunger", "energy", "health"). Leave it empty unless survival is central to this world (a siege, a shipwreck, zombies): people still eat and sleep, but the story is about something else.
 - 2 to 4 resources that matter here and are limited (food, fuel, money, medicine, favours, secrets on paper...). For each: how much the world has in common stock, whether using it relieves a tracked need ("hunger", "energy" or "health", or "none") and by how much per unit (e.g. a meal relieves 30 hunger).
 - 4 to 6 drives that matter in this world (for example ambition, faith, fear, pride, desire, loyalty, greed, curiosity).
-- 4 to 6 characters. Every character has a secret, a long-term goal that pulls against someone else's, a starting place, a few belongings, and their drives on a scale of 0 to 10.
+- 4 to 8 characters: 6 to 8 when the seed has factions, groups or a crowd to lead, fewer for an intimate story. Every character has a secret, a long-term goal that pulls against someone else's, a starting place, a few belongings, and their drives on a scale of 0 to 10.
 - A few bonds between characters (trust, affection, attraction, resentment or jealousy, from -10 to 10) with a reason: old loves, grudges, debts.
 - 0 to 2 countdowns in days, if the seed has a deadline (the ferry stops in 60 days).
 - An art style for the world's pictures (portraits and places are painted from it): one line on medium, palette, light and era, chosen to fit the tone. And for every character, how they look: age, face, hair, build, clothes, nothing secret.
