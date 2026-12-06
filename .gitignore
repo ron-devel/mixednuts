@@ -1,0 +1,10 @@
+node_modules
+dist
+.wrangler
+*.local
+
+# Secrets never go into the repository.
+.env
+.env.*
+.dev.vars
+.dev.vars.*
