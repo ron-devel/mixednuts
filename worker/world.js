@@ -1,0 +1,304 @@
+// One world: a Durable Object with its own SQLite database. It keeps the bible, the clock, every tick,
+// and a flight recorder of every Claude call; its alarm is the clock; watchers get each tick over a
+// WebSocket (with hibernation, so idle watchers cost nothing).
+import { DurableObject } from 'cloudflare:workers';
+import { narrateTick, writeBible } from './claude.js';
+import { addSpend, dayOf, overBudget } from './cost.js';
+import { RECENT_TICKS, clockAt, placeholderBible, placeholderTick } from './narrator.js';
+import { randomFrom } from './rng.js';
+
+/** The world that starts by itself when nobody has seeded one yet (placeholder narrator, free). */
+export const DEMO_SEED = 'A fishing village the winter the lighthouse went dark';
+const DEMO_TICK_MINUTES = 5;
+
+const json = (v) => JSON.stringify(v);
+const parse = (s) => (s == null ? null : JSON.parse(s));
+
+export class World extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.busy = false;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE IF NOT EXISTS ticks (n INTEGER PRIMARY KEY, at TEXT, clock TEXT, roll INTEGER, headline TEXT, prose TEXT);
+      CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, tick INTEGER, purpose TEXT,
+        model TEXT, ms INTEGER, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER,
+        cache_write_tokens INTEGER, cost_usd REAL, stop_reason TEXT, error TEXT, request TEXT, reply TEXT);
+      CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, detail TEXT);
+    `);
+  }
+
+  // Small helpers over the tables.
+  get(key) {
+    const rows = this.sql.exec('SELECT value FROM meta WHERE key = ?', key).toArray();
+    return rows.length ? parse(rows[0].value) : null;
+  }
+  set(key, value) {
+    this.sql.exec('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', key, json(value));
+  }
+  event(kind, detail = '') {
+    this.sql.exec('INSERT INTO events (at, kind, detail) VALUES (?, ?, ?)', new Date().toISOString(), kind, String(detail));
+  }
+  lastTick() {
+    return this.sql.exec('SELECT COALESCE(MAX(n), 0) AS n FROM ticks').one().n;
+  }
+  recentTicks(limit) {
+    return this.sql.exec('SELECT * FROM ticks ORDER BY n DESC LIMIT ?', limit).toArray().reverse();
+  }
+  budgetUsd() {
+    const b = Number(this.env.DAILY_BUDGET_USD);
+    return Number.isFinite(b) ? b : 1;
+  }
+  recordCall(record, tick) {
+    const u = record.usage ?? {};
+    this.sql.exec(
+      `INSERT INTO calls (at, tick, purpose, model, ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+        cost_usd, stop_reason, error, request, reply) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      new Date().toISOString(), tick, record.purpose, record.model, record.ms ?? null,
+      u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, u.cache_creation_input_tokens ?? 0,
+      record.costUsd ?? 0, record.stopReason ?? null, record.error ?? null, json(record.request), json(record.reply ?? null),
+    );
+    if (record.costUsd) this.set('spend', addSpend(this.get('spend'), record.costUsd, new Date()));
+  }
+  broadcast(message) {
+    const text = json(message);
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(text);
+      } catch {
+        // A watcher that went away; the runtime closes it.
+      }
+    }
+  }
+
+  /** Whether a Claude call may be made now: a key is set and today's budget isn't spent. Gives the reason if not. */
+  claudeBlocked() {
+    if (!this.env.ANTHROPIC_API_KEY) return 'no Claude API key is set';
+    if (overBudget(this.get('spend'), this.budgetUsd(), new Date())) return `today's budget ($${this.budgetUsd()}) is spent`;
+    return '';
+  }
+
+  // The clock.
+  schedule(delayMs) {
+    if (this.get('status') !== 'running') {
+      this.ctx.storage.deleteAlarm();
+      this.set('nextTickAt', null);
+      return;
+    }
+    const at = Date.now() + (delayMs ?? this.get('tickMinutes') * 60_000);
+    this.ctx.storage.setAlarm(at);
+    this.set('nextTickAt', new Date(at).toISOString());
+  }
+
+  async alarm() {
+    try {
+      if (this.get('status') === 'running') await this.runTick('clock');
+    } catch (error) {
+      this.event('error', `tick failed: ${error?.message ?? error}`);
+    } finally {
+      // Always set the next alarm ourselves: the runtime retries a failed alarm only 6 times.
+      this.schedule();
+      this.broadcast({ type: 'status', status: this.status() });
+    }
+  }
+
+  /** One tick: roll the dice, ask the narrator, keep the result, tell the watchers. */
+  async runTick(cause) {
+    if (this.busy) return null;
+    const bible = this.get('bible');
+    if (!bible) return null;
+    this.busy = true;
+    try {
+      const n = this.lastTick() + 1;
+      const random = randomFrom(this.get('rngState'));
+      const roll = random.roll(20);
+      this.set('rngState', random.state);
+
+      let told;
+      if (this.get('narrator') === 'claude') {
+        const blocked = this.claudeBlocked();
+        if (blocked) {
+          this.set('status', 'paused');
+          this.event('paused', `The world paused itself: ${blocked}.`);
+          return null;
+        }
+        const { record, result } = await narrateTick(this.env.ANTHROPIC_API_KEY, {
+          bible,
+          tick: n,
+          recent: this.recentTicks(RECENT_TICKS),
+          roll,
+        });
+        this.recordCall(record, n);
+        if (!result) {
+          this.event('error', `tick ${n} not told: ${record.error}`);
+          return null;
+        }
+        told = result;
+      } else {
+        told = placeholderTick({ bible, seedNumber: this.get('seedNumber'), tick: n, roll });
+      }
+
+      const tick = { n, at: new Date().toISOString(), clock: clockAt(n).label, roll, headline: told.headline, prose: told.prose };
+      this.sql.exec(
+        'INSERT INTO ticks (n, at, clock, roll, headline, prose) VALUES (?, ?, ?, ?, ?, ?)',
+        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.prose,
+      );
+      if (cause !== 'clock') this.event('tick', `tick ${n} run by hand`);
+      this.broadcast({ type: 'tick', tick });
+      return tick;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // What the Worker calls (RPC).
+
+  /** The world as watchers see it. Secrets stay hidden unless `admin`. Starts the demo world if there is none. */
+  async view({ admin = false, ticks = 30 } = {}) {
+    if (!this.get('bible')) await this.start({ seed: DEMO_SEED, narrator: 'placeholder', tickMinutes: DEMO_TICK_MINUTES, by: 'demo' });
+    const bible = this.get('bible');
+    const shown = admin
+      ? bible
+      : { ...bible, characters: bible.characters.map(({ secret, ...rest }) => rest), gameMasterStyle: undefined };
+    const recent = this.sql.exec('SELECT * FROM ticks ORDER BY n DESC LIMIT ?', ticks).toArray();
+    const view = { bible: shown, status: this.status(), ticks: recent };
+    if (admin) {
+      view.recentCalls = this.sql
+        .exec('SELECT id, at, tick, purpose, model, ms, input_tokens, output_tokens, cost_usd, error FROM calls ORDER BY id DESC LIMIT 10')
+        .toArray();
+      view.recentEvents = this.sql.exec('SELECT * FROM events ORDER BY id DESC LIMIT 10').toArray();
+    }
+    return view;
+  }
+
+  status() {
+    const spend = this.get('spend');
+    return {
+      seed: this.get('seed'),
+      narrator: this.get('narrator'),
+      state: this.get('status'),
+      tickMinutes: this.get('tickMinutes'),
+      nextTickAt: this.get('nextTickAt'),
+      ticks: this.lastTick(),
+      spentTodayUsd: spend?.day === dayOf(new Date()) ? spend.usd : 0,
+      budgetUsd: this.budgetUsd(),
+      claudeReady: !!this.env.ANTHROPIC_API_KEY,
+    };
+  }
+
+  /**
+   * A new world from a seed, replacing the current one. With the Claude narrator, Claude writes the bible
+   * first; if that fails, the current world is left as it was.
+   */
+  async start({ seed, narrator = 'placeholder', tickMinutes, seedNumber, by = 'admin' }) {
+    seed = String(seed ?? '').trim().slice(0, 2000);
+    if (!seed) throw new Error('A seed is needed.');
+    if (!['placeholder', 'claude'].includes(narrator)) throw new Error('Unknown narrator.');
+    const minutes = Math.round(Number(tickMinutes ?? this.env.TICK_MINUTES ?? 20));
+    if (!(minutes >= 1 && minutes <= 1440)) throw new Error('Tick every 1 to 1440 minutes.');
+    if (this.busy) throw new Error('The world is busy; try again in a moment.');
+
+    this.busy = true;
+    let bible;
+    try {
+      if (narrator === 'claude') {
+        const blocked = this.claudeBlocked();
+        if (blocked) throw new Error(`Claude can't be the narrator: ${blocked}.`);
+        const { record, result } = await writeBible(this.env.ANTHROPIC_API_KEY, seed);
+        this.recordCall(record, 0);
+        if (!result) throw new Error(`Claude didn't write the bible: ${record.error}`);
+        bible = result;
+      } else {
+        bible = placeholderBible(seed);
+      }
+    } finally {
+      this.busy = false;
+    }
+
+    // The previous world's ticks and calls go; today's spending is kept, so a new world can't reset the budget.
+    this.sql.exec('DELETE FROM ticks; DELETE FROM calls;');
+    const number = Number.isInteger(seedNumber) ? seedNumber >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];
+    this.set('seed', seed);
+    this.set('seedNumber', number);
+    this.set('rngState', number);
+    this.set('bible', bible);
+    this.set('narrator', narrator);
+    this.set('tickMinutes', minutes);
+    this.set('status', 'running');
+    this.set('createdAt', new Date().toISOString());
+    this.event('seeded', `${by}: "${seed}" (${narrator}, every ${minutes} min, seed number ${number})`);
+    this.schedule(5_000); // the first hour starts in a few seconds
+    this.broadcast({ type: 'world' });
+    return this.status();
+  }
+
+  pause() {
+    this.set('status', 'paused');
+    this.event('paused', 'by an admin');
+    this.schedule();
+    this.broadcast({ type: 'status', status: this.status() });
+    return this.status();
+  }
+
+  resume() {
+    if (!this.get('bible')) throw new Error('There is no world yet.');
+    this.set('status', 'running');
+    this.event('resumed', 'by an admin');
+    this.schedule(5_000);
+    this.broadcast({ type: 'status', status: this.status() });
+    return this.status();
+  }
+
+  setSpeed(tickMinutes) {
+    const minutes = Math.round(Number(tickMinutes));
+    if (!(minutes >= 1 && minutes <= 1440)) throw new Error('Tick every 1 to 1440 minutes.');
+    this.set('tickMinutes', minutes);
+    this.event('speed', `every ${minutes} min`);
+    this.schedule();
+    this.broadcast({ type: 'status', status: this.status() });
+    return this.status();
+  }
+
+  /** Runs a tick now (by hand); the clock starts counting again from here. */
+  async tickNow() {
+    const tick = await this.runTick('hand');
+    this.schedule();
+    this.broadcast({ type: 'status', status: this.status() });
+    return { tick, status: this.status() };
+  }
+
+  /** Everything, for download: the flight recorder included. */
+  exportAll() {
+    const meta = Object.fromEntries(this.sql.exec('SELECT key, value FROM meta').toArray().map((r) => [r.key, parse(r.value)]));
+    const calls = this.sql.exec('SELECT * FROM calls ORDER BY id').toArray().map((c) => ({ ...c, request: parse(c.request), reply: parse(c.reply) }));
+    return {
+      exportedAt: new Date().toISOString(),
+      meta,
+      ticks: this.sql.exec('SELECT * FROM ticks ORDER BY n').toArray(),
+      calls,
+      events: this.sql.exec('SELECT * FROM events ORDER BY id').toArray(),
+    };
+  }
+
+  // Live watchers.
+  async fetch(request) {
+    if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    server.send(json({ type: 'status', status: this.status() }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  webSocketMessage(ws, message) {
+    if (message === 'ping') ws.send(json({ type: 'pong' }));
+  }
+
+  webSocketClose(ws, code) {
+    try {
+      ws.close(code === 1005 ? 1000 : code, 'bye');
+    } catch {
+      // Already closed.
+    }
+  }
+}

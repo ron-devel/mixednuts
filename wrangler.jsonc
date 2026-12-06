@@ -1,9 +1,33 @@
-// Cloudflare deployment: `npm run build` writes the site to dist/, which is served as static files.
+// Cloudflare deployment. `npm run build` writes the static site to dist/; Wrangler bundles the Worker
+// (worker/index.js) that serves it and the simulation's API under /api/.
 // "name" must match the project name in the Cloudflare dashboard.
 {
   "name": "mixednuts",
+  "main": "worker/index.js",
   "compatibility_date": "2026-11-01",
-  "assets": { "directory": "./dist" },
-  // Required by Cloudflare's build for preview deployments of branches.
-  "previews": {}
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Only the API runs the Worker; everything else is served as files without it.
+    "run_worker_first": ["/api/*"]
+  },
+  // Worlds live in Durable Objects, reached through ctx.exports, so each staging Preview gets its own
+  // storage automatically. SQLite storage is the only kind on the free plan.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["World"] }],
+  // Settings that aren't secret. Secrets (ANTHROPIC_API_KEY, ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAILS)
+  // are set in Cloudflare, never here.
+  "vars": {
+    "TICK_MINUTES": "20",
+    "DAILY_BUDGET_USD": "1"
+  },
+  // Errors and logs show up in the dashboard (Workers & Pages → mixednuts → Logs).
+  "observability": { "enabled": true },
+  // Required by Cloudflare's build for preview deployments of branches (staging).
+  "previews": {
+    "vars": {
+      "TICK_MINUTES": "20",
+      "DAILY_BUDGET_USD": "0.5"
+    }
+  }
 }

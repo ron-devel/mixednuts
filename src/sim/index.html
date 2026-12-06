@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>mixednuts</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/sim/sim.css" />
+  </head>
+  <body class="sim">
+    <header>
+      <a href="/" class="home">mixednuts</a> <span class="stage" hidden></span>
+      <span class="status" id="status">Connecting…</span>
+    </header>
+
+    <main>
+      <section class="world">
+        <h1 id="title">…</h1>
+        <p id="premise" class="premise"></p>
+        <details>
+          <summary>Places and people</summary>
+          <div class="cast">
+            <div><h3>Places</h3><ul id="places"></ul></div>
+            <div><h3>People</h3><ul id="people"></ul></div>
+          </div>
+        </details>
+      </section>
+
+      <section id="admin" class="admin" hidden>
+        <h2>Admin</h2>
+        <div class="row">
+          <button data-action="pause">Pause</button>
+          <button data-action="resume">Resume</button>
+          <button data-action="tick">Tick now</button>
+          <label>Every <input id="speed" type="number" min="1" max="1440" /> min</label>
+          <button data-action="speed">Set</button>
+          <a href="/api/world/export" download>Export</a>
+        </div>
+        <form id="seed-form">
+          <label for="seed">New world from a seed (replaces this one)</label>
+          <textarea id="seed" rows="2" placeholder="A fishing village the winter the lighthouse went dark"></textarea>
+          <div class="row">
+            <label>Narrator
+              <select id="narrator">
+                <option value="placeholder">Placeholder (free)</option>
+                <option value="claude">Claude Sonnet 5.5</option>
+              </select>
+            </label>
+            <label>Every <input id="seed-minutes" type="number" min="1" max="1440" value="20" /> min</label>
+            <button type="submit">Start world</button>
+          </div>
+        </form>
+        <p id="admin-message" class="message" role="status"></p>
+        <details>
+          <summary>Flight recorder (latest)</summary>
+          <ul id="calls" class="small"></ul>
+          <ul id="events" class="small"></ul>
+        </details>
+      </section>
+
+      <section>
+        <h2>What happened</h2>
+        <ol id="ticks" class="ticks" reversed></ol>
+      </section>
+    </main>
+
+    <footer class="version"></footer>
+    <script src="/build.js"></script>
+    <script src="/app.js"></script>
+    <script src="/sim/sim.js"></script>
+  </body>
+</html>

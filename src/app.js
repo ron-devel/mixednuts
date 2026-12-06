@@ -13,5 +13,5 @@ if (stage) {
   const badge = document.querySelector('.stage');
   badge.textContent = stage;
   badge.hidden = false;
-  document.querySelector('link[rel="icon"]').href = 'favicon-staging.svg';
+  document.querySelector('link[rel="icon"]').href = '/favicon-staging.svg';
 }

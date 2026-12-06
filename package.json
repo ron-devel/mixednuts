@@ -5,7 +5,15 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test \"scripts/*.test.mjs\"",
-    "dev": "npm run build && npx -y wrangler@4 dev"
+    "test": "node --test \"scripts/*.test.mjs\" \"worker/*.test.mjs\"",
+    "dev": "npm run build && wrangler dev --var DEV_ADMIN_EMAIL:dev@localhost"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "jose": "^6.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
   }
 }

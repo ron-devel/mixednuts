@@ -1,0 +1,123 @@
+body.sim {
+  display: block;
+  line-height: 1.55;
+}
+.sim header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  font-size: 14px;
+}
+.sim .home {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+.sim .status {
+  margin-left: auto;
+  color: var(--faint);
+}
+.sim main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 8px 16px 64px;
+  text-align: left;
+}
+.sim h1 {
+  margin: 0.4em 0 0.2em;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+.sim h2 {
+  margin-top: 2em;
+  font-size: 1em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+.premise {
+  font-style: italic;
+}
+.cast {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+@media (max-width: 560px) {
+  .cast {
+    grid-template-columns: 1fr;
+  }
+}
+.cast h3 {
+  font-size: 0.9em;
+  margin-bottom: 0.3em;
+}
+.cast ul {
+  padding-left: 1.1em;
+  margin: 0;
+  font-size: 0.92em;
+}
+.secret {
+  color: var(--stage);
+}
+.ticks {
+  list-style: none;
+  padding: 0;
+}
+.ticks li {
+  padding: 12px 0 16px;
+  border-bottom: 1px solid color-mix(in srgb, var(--faint) 25%, transparent);
+}
+.ticks li.new {
+  animation: arrive 1.2s ease-out;
+}
+@keyframes arrive {
+  from {
+    background: color-mix(in srgb, var(--stage) 18%, transparent);
+  }
+}
+.ticks .when {
+  font-size: 0.8em;
+  color: var(--faint);
+}
+.ticks h3 {
+  margin: 0.15em 0 0.35em;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.15em;
+}
+.ticks p {
+  margin: 0 0 0.6em;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+.admin {
+  margin-top: 1.5em;
+  padding: 12px 14px;
+  border: 1px dashed var(--faint);
+  border-radius: 8px;
+}
+.admin h2 {
+  margin-top: 0;
+}
+.admin .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.admin textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+}
+.admin input[type='number'] {
+  width: 4.5em;
+}
+.message {
+  min-height: 1.4em;
+  color: var(--stage);
+}
+.small {
+  font-size: 0.8em;
+  color: var(--faint);
+}

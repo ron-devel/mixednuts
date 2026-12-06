@@ -1,6 +1,6 @@
 # Simulation: a world that runs on its own
 
-**Status:** design draft; step 1 (below) is being built. This is the starting point for shaping the idea together; every number below is an estimate to revisit.
+**Status:** step 1 (below) is built: one world ticks, narrated by a free placeholder until a Claude key is set. Later steps are still design. This is the starting point for shaping the idea together; every number below is an estimate to revisit.
 
 ## The idea
 
