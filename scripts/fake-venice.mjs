@@ -1,4 +1,4 @@
-// A fake Venice.ai: answers POST /api/v1/image/generate with a small real PNG (one colour per prompt), so
+// A fake Venice.ai: answers POST /api/v1/image/generate and /image/multi-edit with a small real PNG (one colour per prompt), so
 // tests and local runs paint pictures for free. `respond(request)` may give { error: status, message } or
 // { violation: true } instead of a picture.
 import { createServer } from 'node:http';
@@ -45,18 +45,18 @@ export async function startFakeVenice({ respond = () => null, port = 0 } = {}) {
   const server = createServer(async (req, res) => {
     let body = '';
     for await (const part of req) body += part;
-    if (req.method !== 'POST' || req.url !== '/api/v1/image/generate') {
+    if (req.method !== 'POST' || !['/api/v1/image/generate', '/api/v1/image/multi-edit'].includes(req.url)) {
       res.writeHead(404, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: 'Not found' }));
     }
     const request = JSON.parse(body);
-    calls.push({ request, auth: req.headers.authorization });
+    calls.push({ path: req.url, request, auth: req.headers.authorization });
     const special = await respond(request);
     if (special?.error) {
       res.writeHead(special.error, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ error: special.message ?? 'Fake failure' }));
     }
-    const small = request.width > request.height ? [64, 36] : [48, 48];
+    const small = request.width > request.height || request.aspect_ratio === '16:9' ? [64, 36] : [48, 48];
     res.writeHead(200, { 'content-type': 'image/png', 'x-venice-is-content-violation': special?.violation ? 'true' : 'false', 'x-venice-is-blurred': 'false' });
     res.end(solidPng(...small, colourOf(request.prompt)));
   });

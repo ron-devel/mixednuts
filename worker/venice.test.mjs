@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startFakeVenice } from '../scripts/fake-venice.mjs';
 import { placeholderBible } from './placeholder.js';
-import { DEFAULT_IMAGE_MODEL, paint, pictureCost, picturePrompt, picturesWanted } from './venice.js';
+import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, paint as paintOne, paintMoment, pictureCost, picturePrompt, picturesWanted } from './venice.js';
+
+const paint = Object.assign(paintOne, { moment: paintMoment });
 
 const bible = placeholderBible('A fishing village the winter the lighthouse went dark');
 
@@ -58,4 +60,25 @@ test('painting fails softly: errors and content flags are recorded, nothing is k
 
   const unreachable = await paint({ apiKey: 'k', baseURL: 'http://127.0.0.1:9/api/v1' }, bible, { kind: 'portrait', subject: bible.characters[0].name });
   assert.match(unreachable.record.error, /^Venice unreachable/);
+});
+
+test('a moment is drawn from the place and the portraits, so faces stay the same', async () => {
+  respond = () => null;
+  const [a, b] = bible.characters.map((c) => c.name);
+  const moment = { scene: `${a} hands ${b} a loaf in the rain.`, people: [a, b], place: bible.places[0].name };
+  const png = (n) => ({ mime: 'image/png', bytes: new Uint8Array([137, 80, 78, 71, n]) });
+  const refs = [{ label: `the place: ${moment.place}`, ...png(1) }, { label: `portrait of ${a}`, ...png(2) }, { label: `portrait of ${b}`, ...png(3) }];
+  const { record, picture } = await paint.moment({ apiKey: 'k', baseURL: fake.url }, bible, moment, refs, 'hour 12');
+  const { path, request } = fake.calls.at(-1);
+  assert.equal(path, '/api/v1/image/multi-edit');
+  assert.equal(request.modelId, DEFAULT_EDIT_MODEL);
+  assert.equal(request.images.length, 3);
+  assert.ok(request.images[0].startsWith('data:image/png;base64,iVBOR'));
+  assert.match(request.prompt, /Input pictures, in order: 1\. the place: .*; 2\. portrait of /);
+  assert.ok(!request.prompt.includes(bible.characters[0].secret));
+  assert.equal(record.costUsd, pictureCost(DEFAULT_EDIT_MODEL, 3));
+  assert.equal(picture.kind, 'moment');
+
+  await paint.moment({ apiKey: 'k', baseURL: fake.url }, bible, { ...moment, people: [] }, [], 'hour 13');
+  assert.equal(fake.calls.at(-1).path, '/api/v1/image/generate', 'nothing to draw from: a plain picture');
 });

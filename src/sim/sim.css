@@ -227,3 +227,28 @@ body.sim {
   margin-bottom: 6px;
   display: block;
 }
+.ticks .moment {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 6px;
+  margin: 4px 0 10px;
+  display: block;
+}
+.chronicle article {
+  padding: 8px 0 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--faint) 25%, transparent);
+}
+.chronicle .when {
+  font-size: 0.8em;
+  color: var(--faint);
+}
+.chronicle h3 {
+  margin: 0.15em 0 0.35em;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.3em;
+}
+.chronicle p {
+  margin: 0 0 0.7em;
+  font-family: Georgia, 'Times New Roman', serif;
+}

@@ -4,7 +4,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 ## In progress
 
-- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Steps 1 and 2 are built: characters decide on Haiku, the narrator referees on Sonnet, code keeps the books (resources, optional body needs, countdowns, drives, feelings, goals, memories). Tested against a fake Claude. Staging is set up (Access, secrets). Pictures from Venice: portraits and places are built (seed a world with "Portraits and places" on, after adding `VENICE_API_KEY`); moments drawn from the portraits come next. Next: a first real Claude world on staging (the owner hasn't picked a seed yet), then step 3 (memory layers, caching).
+- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Steps 1 and 2 are built: characters decide on Haiku, the narrator referees on Sonnet, code keeps the books (resources, optional body needs, countdowns, drives, feelings, goals, memories). Tested against a fake Claude. Staging is set up (Access, secrets). Pictures from Venice (portraits, places, 4 moments per world day) and the daily chronicle are built; Opus 5.5 writes each world's bible, in the background. Next: a first real Claude world on staging (the owner hasn't picked a seed yet), then step 3 (memory layers, caching).
 
 ## Decisions
 
@@ -19,7 +19,9 @@ Longer-lived state: what is in progress, and what was decided and why.
 - **Body needs only where survival is the point** (owner's call): the bible lists the needs a world tracks, usually none, so prompts stay short. Sleep stays in every world: it makes nights free.
 - **The placeholder minds' calls aren't recorded** in the flight recorder (they cost nothing and would only fill it); Claude's are, fake or real.
 
-- **Venice pictures:** Krea 2 Turbo by default ($0.04, private), its own daily budget ($3 on staging), kept in the world's SQLite. Only the art style and looks reach Venice.
+- **Venice pictures, cheapest models while experimenting** (owner's call): Chroma ($0.01) for portraits and places, Grok Imagine Edit ($0.03) for moments, at most 4 moments per world day; own daily budget ($3 on staging), kept in the world's SQLite. Only the art style, looks and the moment's scene reach Venice.
+- **Opus 5.5 writes the bible** (owner's call: people, motives and secrets matter most), with high effort, in an alarm, because it can take minutes; Sonnet narrates and writes the chronicle, Haiku plays the characters.
+- **A running world must survive code changes:** pushes redeploy staging but keep the Preview's Durable Object storage. New columns and fields are added in place (`addColumn`, `?? defaults`); never reseed or wipe a world because of a code change. The owner doesn't want to re-seed and re-paint.
 - **Staging budget raised to $20 a day** (owner's call: Max credits expiring, wanted real play-testing).
 - **This repository's cloud sessions use the environment "lyrical"**, which now also allows docs.venice.ai.
 

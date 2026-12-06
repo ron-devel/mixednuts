@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startFakeClaude } from '../scripts/fake-claude.mjs';
-import { CHARACTER_MODEL, NARRATOR_MODEL, claudeMinds } from './claude.js';
+import { BIBLE_MODEL, CHARACTER_MODEL, NARRATOR_MODEL, claudeMinds } from './claude.js';
 import { placeholderBible, placeholderMinds } from './placeholder.js';
 import { bibleText, characterSystem, narratorPrompt, perceptionPrompt } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { applyEffects, initialState, passHour, trackedNeeds } from './rules.js';
 import { runHour } from './sim.js';
+
+const NO_MOMENT = { picture: false, scene: '', people: [] };
 
 /** A tiny hand-written world: two people, one loaf between them, and no body needs unless asked for. */
 const tinyBible = (needs = []) => ({
@@ -146,7 +148,7 @@ test('Claude minds: characters think on Haiku without fallbacks; the narrator on
   script = ({ kind }) =>
     kind === 'decision'
       ? { thought: 'Hm.', intention: 'Wait.', say: '', mood: 'calm' }
-      : { headline: 'Waiting', prose: 'They wait.', effects: [], witnessed: [] };
+      : { headline: 'Waiting', prose: 'They wait.', effects: [], witnessed: [], moment: NO_MOMENT };
   const hour = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(1) });
   const byKind = Object.groupBy(fake.calls, (c) => c.kind);
   assert.equal(byKind.decision.length, 2);
@@ -181,10 +183,11 @@ test('a scripted theft: Tom steals Ada\'s bread, she catches him, and both remem
         { character: 'Ada', memory: 'I caught Tom with my bread.' },
         { character: 'Tom', memory: 'Ada saw me take the bread.' },
       ],
+      moment: { picture: true, scene: 'Ada grips Tom\'s wrist over the bread, lamp light on their faces.', people: ['tom', 'Ada', 'Nobody'] },
     };
   };
   const state = initialState(bible);
-  const hour = await runHour({ minds, bible, state, tick: 1, recent: [], random: randomFrom(7) });
+  const hour = await runHour({ minds, bible, state, tick: 1, recent: [], random: randomFrom(7), momentsLeft: 2 });
   const { Ada, Tom } = hour.state.characters;
   assert.equal(Tom.location, 'the lamp room');
   assert.equal(Tom.holdings.bread, 1);
@@ -197,6 +200,11 @@ test('a scripted theft: Tom steals Ada\'s bread, she catches him, and both remem
   assert.equal(Tom.mind.intention, 'Sneak up and take a loaf from Ada.');
   assert.equal(hour.tick.headline, 'Caught red-handed');
   assert.equal(hour.tick.detail.rejected.length, 0);
+  assert.deepEqual(hour.tick.detail.moment, {
+    scene: 'Ada grips Tom\'s wrist over the bread, lamp light on their faces.',
+    people: ['Tom', 'Ada'],
+    place: 'the lamp room',
+  });
   assert.equal(state.characters.Tom.holdings.bread, undefined, 'the state given in is not changed');
 });
 
@@ -215,16 +223,36 @@ test('when a mind declines, that character just does nothing; when the narrator 
   script = ({ kind, name, prompt }) => {
     if (kind === 'decision') return name === 'Tom' ? { refusal: true } : { thought: '.', intention: 'Wait.', say: '', mood: 'calm' };
     assert.doesNotMatch(prompt, /Tom \(dice/, 'Tom tries nothing');
-    return { headline: 'Quiet', prose: 'Ada waits.', effects: [], witnessed: [] };
+    return { headline: 'Quiet', prose: 'Ada waits.', effects: [], witnessed: [], moment: { picture: true, scene: 'Ada alone.', people: ['Ada'] } };
   };
   const retry = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(3) });
   assert.deepEqual(Object.keys(retry.tick.detail.decisions), ['Ada']);
+  assert.equal(retry.tick.detail.moment, null, 'no pictures left today: the narrator asked, the code says no');
 });
 
 test('a bible written by Claude becomes a world', async () => {
   script = ({ kind }) => (kind === 'bible' ? tinyBible() : { error: 400 });
   const { record, result } = await claudeMinds({ apiKey: 'test', baseURL: fake.url }).writeBible('Two keepers');
   assert.equal(record.purpose, 'bible');
+  const sent = fake.calls.at(-1).request;
+  assert.deepEqual([sent.model, sent.fallbacks, sent.output_config.effort], [BIBLE_MODEL, 'default', 'high'], 'Opus, thinking hard');
   assert.equal(record.error, undefined);
   assert.equal(initialState(result).characters.Ada.holdings.bread, 2);
+});
+
+test('the chronicle: the narrator writes each day up as a blog post', async () => {
+  script = ({ kind, prompt }) => {
+    assert.equal(kind, 'chronicle');
+    assert.match(prompt, /^Day 3 of the world/);
+    assert.match(prompt, /### Day 3, 09:00 \(morning\): Caught/);
+    return { title: 'Bread and betrayal', text: 'It was the day the bread ran out.' };
+  };
+  const { record, result } = await claudeMinds({ apiKey: 'test', baseURL: fake.url }).writeChronicle({
+    bible: tinyBible(),
+    day: 3,
+    ticks: [{ clock: 'Day 3, 09:00 (morning)', headline: 'Caught', prose: 'Ada catches Tom.' }],
+  });
+  assert.equal(record.purpose, 'chronicle of day 3');
+  assert.equal(fake.calls.at(-1).request.model, NARRATOR_MODEL);
+  assert.equal(result.title, 'Bread and betrayal');
 });

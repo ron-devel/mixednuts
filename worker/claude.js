@@ -5,9 +5,20 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { costOf } from './cost.js';
-import { BIBLE_SYSTEM, biblePrompt, characterSystem, narratorPrompt, narratorSystem, perceptionPrompt } from './prompts.js';
+import {
+  BIBLE_SYSTEM,
+  biblePrompt,
+  characterSystem,
+  chroniclePrompt,
+  chronicleSystem,
+  narratorPrompt,
+  narratorSystem,
+  perceptionPrompt,
+} from './prompts.js';
 import { ASPECTS, EFFECT_TYPES, NEEDS } from './rules.js';
 
+/** Opus writes the bible once per world (people, motives, secrets: everything else grows from it). */
+export const BIBLE_MODEL = 'claude-opus-5-5';
 export const NARRATOR_MODEL = 'claude-sonnet-5-5';
 export const CHARACTER_MODEL = 'claude-haiku-5-5';
 
@@ -77,28 +88,43 @@ const Narration = z.object({
     }),
   ),
   witnessed: z.array(z.object({ character: z.string(), memory: z.string() })),
+  moment: z.object({
+    picture: z.boolean().describe('True only for one of the few hours a day worth a picture'),
+    scene: z.string().describe('If so, what the picture shows: who, where, doing what, the light; "" if not'),
+    people: z.array(z.string()).describe('Names of the characters in the picture (at most 4)'),
+  }),
+});
+
+const Chronicle = z.object({
+  title: z.string(),
+  text: z.string().describe('The day as a short blog post: 2 to 5 paragraphs'),
 });
 
 // Built once: turning a schema into the API's format takes CPU time, and a Worker's tick has little.
-const FORMATS = { bible: betaZodOutputFormat(Bible), decision: betaZodOutputFormat(Decision), narration: betaZodOutputFormat(Narration) };
+const FORMATS = {
+  bible: betaZodOutputFormat(Bible),
+  decision: betaZodOutputFormat(Decision),
+  narration: betaZodOutputFormat(Narration),
+  chronicle: betaZodOutputFormat(Chronicle),
+};
 
 /**
- * One structured call. On Sonnet, refusal fallbacks are on: if the model declines, the API retries on a
- * fallback model it picks, and `response.model` says which model answered. Haiku has no server-side fallback.
+ * One structured call. On Opus and Sonnet, refusal fallbacks are on: if the model declines, the API retries on
+ * a fallback model it picks, and `response.model` says which model answered. Haiku has no server-side fallback.
  */
-async function call(client, { purpose, model, system, prompt, format, effort }) {
+async function call(client, { purpose, model, system, prompt, format, effort, maxTokens = 16000, timeoutMs = 180_000 }) {
   const request = {
     model,
-    max_tokens: 16000,
+    max_tokens: maxTokens,
     output_config: { effort, format },
     system,
     messages: [{ role: 'user', content: prompt }],
   };
-  if (model === NARRATOR_MODEL) Object.assign(request, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+  if (model !== CHARACTER_MODEL) Object.assign(request, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
   const record = { purpose, model, request: { system, prompt, effort } };
   const started = Date.now();
   try {
-    const response = await client.beta.messages.parse(request);
+    const response = await client.beta.messages.parse(request, { timeout: timeoutMs });
     record.ms = Date.now() - started;
     record.model = response.model;
     record.usage = response.usage;
@@ -120,11 +146,21 @@ async function call(client, { purpose, model, system, prompt, format, effort }) 
 
 /** The world's minds, played by Claude. `baseURL` points the calls elsewhere (the fake Claude, in tests). */
 export function claudeMinds({ apiKey, baseURL }) {
-  const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}), timeout: 180_000 });
+  const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}) });
   return {
     kind: 'claude',
+    // Opus thinking hard can take minutes: the world writes its bible in the background (an alarm may run 15).
     writeBible: (seed) =>
-      call(client, { purpose: 'bible', model: NARRATOR_MODEL, system: BIBLE_SYSTEM, prompt: biblePrompt(seed), format: FORMATS.bible, effort: 'medium' }),
+      call(client, {
+        purpose: 'bible',
+        model: BIBLE_MODEL,
+        system: BIBLE_SYSTEM,
+        prompt: biblePrompt(seed),
+        format: FORMATS.bible,
+        effort: 'high',
+        maxTokens: 32000,
+        timeoutMs: 600_000,
+      }),
     decide: ({ bible, state, name, tick }) =>
       call(client, {
         purpose: `mind of ${name}`,
@@ -141,6 +177,15 @@ export function claudeMinds({ apiKey, baseURL }) {
         system: narratorSystem(bible),
         prompt: narratorPrompt(hour),
         format: FORMATS.narration,
+        effort: 'medium',
+      }),
+    writeChronicle: ({ bible, day, ticks }) =>
+      call(client, {
+        purpose: `chronicle of day ${day}`,
+        model: NARRATOR_MODEL,
+        system: chronicleSystem(bible),
+        prompt: chroniclePrompt({ day, ticks }),
+        format: FORMATS.chronicle,
         effort: 'medium',
       }),
   };

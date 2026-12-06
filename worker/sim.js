@@ -4,12 +4,14 @@ import { actors, applyEffects, clockAt, passHour, remember } from './rules.js';
 
 /** How many minds think at once: the free plan allows 6 open connections per invocation. */
 export const PARALLEL_MINDS = 5;
+/** Hours a world day that may get a picture (a moment). */
+export const MOMENTS_PER_DAY = 4;
 
 /**
  * Runs hour `tick`. Never changes `state`: gives the next state instead, or `error` (and no state) if the
  * narrator couldn't tell the hour, so a failed hour can simply be tried again. `records` are every call made.
  */
-export async function runHour({ minds, bible, state, tick, recent, random }) {
+export async function runHour({ minds, bible, state, tick, recent, random, momentsLeft = 0 }) {
   const next = structuredClone(state);
   const records = [];
   const who = actors(next);
@@ -37,7 +39,7 @@ export async function runHour({ minds, bible, state, tick, recent, random }) {
   if (!who.length) {
     told = { headline: 'The night passes', prose: `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.`, effects: [], witnessed: [] };
   } else {
-    const { record, result } = await minds.narrate({ bible, state: next, tick, recent, decisions, worldRoll, notes });
+    const { record, result } = await minds.narrate({ bible, state: next, tick, recent, decisions, worldRoll, notes, momentsLeft });
     records.push(record);
     if (!result) return { error: record.error ?? 'the narrator gave no answer', records };
     told = result;
@@ -49,6 +51,7 @@ export async function runHour({ minds, bible, state, tick, recent, random }) {
     c.mind = { tick, thought: d.thought, intention: d.intention, say: d.say };
   }
   const { applied, rejected } = applyEffects(next, bible, told.effects);
+  const moment = momentOf(told.moment, momentsLeft, next);
   remember(next, told.witnessed, clockAt(tick).label);
   next.notes = passHour(next, tick + 1);
 
@@ -61,7 +64,19 @@ export async function runHour({ minds, bible, state, tick, recent, random }) {
       roll: worldRoll,
       headline: String(told.headline ?? '').slice(0, 120),
       prose: String(told.prose ?? ''),
-      detail: { decisions, worldRoll, notes, applied, rejected, witnessed: told.witnessed ?? [] },
+      detail: { decisions, worldRoll, notes, applied, rejected, witnessed: told.witnessed ?? [], moment },
     },
   };
+}
+
+/**
+ * The narrator's picture for this hour, if it asked for one and the day has pictures left: the scene, the
+ * people in it (known names only, at most 4) and where it happens (where the first of them is).
+ */
+function momentOf(asked, momentsLeft, state) {
+  const scene = String(asked?.scene ?? '').trim();
+  if (!asked?.picture || momentsLeft <= 0 || !scene) return null;
+  const names = Object.keys(state.characters);
+  const people = [...new Set((asked.people ?? []).map((p) => names.find((n) => n.toLowerCase() === String(p).trim().toLowerCase())).filter(Boolean))].slice(0, 4);
+  return { scene: scene.slice(0, 1000), people, place: people.length ? state.characters[people[0]].location : '' };
 }

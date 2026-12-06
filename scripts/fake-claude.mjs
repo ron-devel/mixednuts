@@ -13,6 +13,7 @@ const kindOf = (request) => {
   if ('premise' in props) return 'bible';
   if ('intention' in props) return 'decision';
   if ('effects' in props) return 'narration';
+  if ('text' in props && 'title' in props) return 'chronicle';
   return 'unknown';
 };
 
@@ -77,7 +78,12 @@ export async function defaultResponder({ kind, prompt, name }) {
       prose: tries.map((t) => `${t.name} tries to ${t.what.replace(/\.$/, '').toLowerCase()}${t.roll >= 15 ? ', and it goes well' : t.roll <= 5 ? ', and it goes badly' : ''}.`).join(' ') || 'Nothing happens.',
       effects,
       witnessed: tries.map((t) => ({ character: t.name, memory: `I tried to ${t.what.replace(/\.$/, '').toLowerCase()}.` })),
+      moment: { picture: tries.length > 1, scene: tries.length > 1 ? `${tries[0].name} and ${tries[1].name} talking in the square.` : '', people: tries.slice(0, 2).map((t) => t.name) },
     };
+  }
+  if (kind === 'chronicle') {
+    const day = prompt.match(/^Day (\d+)/)?.[1] ?? '?';
+    return { title: `The fake chronicle, day ${day}`, text: `A day passed in the world.\n\n${prompt.split('\n').filter((l) => l.startsWith('### ')).length} hours were told.` };
   }
   return { error: 400, message: `The fake Claude doesn't know this kind of request (${kind})` };
 }

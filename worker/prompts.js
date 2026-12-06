@@ -136,13 +136,14 @@ Write:
   - goal: character's key ("long" or "today") becomes text.
   - wake / sleep: character wakes up or falls asleep.
 - witnessed: for each character who saw or heard something this hour, one short line in their own words of what they now remember (what they could know, not others' hidden thoughts).
+- moment: whether this hour deserves a picture. Only a few hours a day can have one (you're told how many are left today): save them for turning points, confrontations, discoveries, tender or terrible scenes, never routine. If so, describe the picture in one or two visual sentences (who, where, doing what, the light and mood; no names of real artists) and list the characters in it. Otherwise picture false, scene "" and no people.
 
 Effects must match the prose. Only use names exactly as they are written in the world.`;
 
 export const narratorSystem = (bible) => `${NARRATOR_SYSTEM}\n\n${bibleText(bible)}`;
 
 /** The changing part of the narrator's prompt: the state of the world, what happened recently, and this hour's intentions. */
-export function narratorPrompt({ state, tick, recent, decisions, worldRoll, notes }) {
+export function narratorPrompt({ state, tick, recent, decisions, worldRoll, notes, momentsLeft = 0 }) {
   const clock = clockAt(tick);
   const people = Object.entries(state.characters)
     .map(([name, c]) => {
@@ -166,8 +167,22 @@ export function narratorPrompt({ state, tick, recent, decisions, worldRoll, note
     notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
     `## What each awake character tries this hour\n${minds}`,
     `## Dice for the world itself this hour: ${worldRoll}/20`,
+    `## Pictures left today: ${momentsLeft}`,
     `Decide and write what happens in this hour. Effect types: ${EFFECT_TYPES.join(', ')}.`,
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+// The chronicle: the narrator looks back on each day of the world and writes it up as a short blog post.
+
+export const chronicleSystem = (bible) => `You are the narrator of a small simulated world, and at the end of each day you write the day's entry in the world's chronicle: a short blog post for the people who follow the world on a website.
+
+Write it as a storyteller looking back on the day: what changed, who gained and who lost, what is brewing. Concrete, vivid, a little wry. Keep the secrets the characters still keep: hint, don't reveal. 2 to 5 short paragraphs, and a title that makes people want to read it.
+
+${bibleText(bible)}`;
+
+export function chroniclePrompt({ day, ticks }) {
+  const hours = ticks.map((t) => `### ${t.clock}: ${t.headline}\n${t.prose}`).join('\n\n');
+  return `Day ${day} of the world, hour by hour:\n\n${hours}\n\nWrite the chronicle entry for day ${day}.`;
 }

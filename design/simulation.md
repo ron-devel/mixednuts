@@ -151,6 +151,10 @@ For a simulation budget of **$50 a month** (half the monthly credits), all estim
 - **Export:** download a whole world as one JSON file.
 - **Replay:** the viewer plays an archive back with a timeline to scrub through. Claude doesn't answer the same way twice, so a replay plays back what happened rather than running it again. Starting a new world from the same seed gives a different story from the same beginning.
 
+## The chronicle (built)
+
+At the end of each world day the narrator (Sonnet) writes the day up as a short blog post: what changed, who gained and lost, what is brewing, secrets hinted at, not told. It's on the page above the hours, and is the start of the memory layers (step 3: chapters).
+
 ## Character blogs
 
 Once a day, some main characters write a blog post in their own voice, from their own memories and with their own blind spots. Three characters describing the same week differently is half the fun. A few calls a day: cheap.
@@ -159,10 +163,11 @@ Once a day, some main characters write a blog post in their own voice, from thei
 
 Uses the owner's Venice.ai API credits (key: the Cloudflare secret `VENICE_API_KEY`), with its own daily budget next to Claude's.
 
-- **Built: portraits and places.** A world seeded with pictures on gets a portrait of every character and a picture of every place, painted 4 at a time after each hour (or with the admin's Paint button). `worker/venice.js` calls `POST /api/v1/image/generate` with `return_binary`, `safe_mode` on (the site is public) and the model in `VENICE_IMAGE_MODEL` (default Krea 2 Turbo, $0.04 at 1K, "private": Venice keeps nothing). Pictures are kept in the world's own SQLite (a few MB a world) and served from `/api/world/pictures/<id>`.
+- **Built: portraits and places.** A world seeded with pictures on gets a portrait of every character and a picture of every place, once, at the start (4 at a time, after the first hours or with the admin's Paint button). `worker/venice.js` calls `POST /api/v1/image/generate` with `return_binary`, `safe_mode` on (the site is public) and the model in `VENICE_IMAGE_MODEL` (default Chroma, $0.01, "private": Venice keeps nothing). Pictures are kept in the world's own SQLite (a few MB a world) and served from `/api/world/pictures/<id>`.
+- **Built: moments, 4 per world day at most.** The narrator marks an hour worth a picture (it's told how many are left today; code enforces the cap). The moment is drawn with `POST /api/v1/image/multi-edit` (default Grok Imagine Edit, $0.03 plus $0.0023 per extra reference) from the picture of the place and the portraits of the people in it, so faces stay the same, and shown with its hour.
 - **Consistency:** the bible has one art style for the world and a look for every character (written by Claude, nothing secret). Every picture prompt is built from those, and Venice never sees minds, secrets or the story.
 - **Prices (December 2026):** no image model is free on the API; the cheapest are $0.01 (Z-Image Turbo, Chroma), Krea 2 Turbo $0.04, Krea 3 $0.07. Edit models take reference pictures: `POST /api/v1/image/multi-edit` with several input images (e.g. Grok Imagine Edit $0.03, Krea 3 Edit $0.07 plus $0.025 per extra picture).
-- **Next: moments.** The narrator marks an hour worth a picture (a few a day at most), drawn with multi-edit from the portraits of the people in it and the picture of the place, so faces stay the same. Then chapters and blog illustrations. Hundreds of pictures would move to R2.
+- **Later:** pictures for the chronicle, character blogs. Hundreds of pictures would move to R2.
 
 ## Seeds to start from
 

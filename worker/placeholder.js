@@ -92,7 +92,7 @@ export function placeholderDecision({ bible, state, name, tick }) {
 }
 
 /** The narrator's side: each plan meets its dice, and the effects follow the rules. */
-export function placeholderNarration({ bible, state, tick, decisions, worldRoll }) {
+export function placeholderNarration({ bible, state, tick, decisions, worldRoll, momentsLeft = 0 }) {
   const r = randomFrom((hashText(bible.title) ^ Math.imul(tick, 0x85ebca6b)) >>> 0);
   const foods = foodsOf(bible);
   const effects = [];
@@ -178,7 +178,11 @@ export function placeholderNarration({ bible, state, tick, decisions, worldRoll 
 
   const told = events.filter((e) => !e.hidden).sort((a, b) => b.weight - a.weight);
   const night = !Object.keys(decisions).length;
+  // A picture for the big moments: someone caught, the boat coming in.
+  const big = told[0]?.weight >= 5 && momentsLeft > 0 ? told[0] : null;
+  const inIt = big ? Object.keys(state.characters).filter((n) => big.line.includes(n)) : [];
   return {
+    moment: big ? { picture: true, scene: big.line, people: inIt } : { picture: false, scene: '', people: [] },
     headline: night ? 'The night passes' : told[0] ? headlineOf(told[0].line) : 'A quiet hour',
     prose: night ? `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.` : [r.pick(WEATHER), ...told.map((e) => e.line)].join(' '),
     effects,
@@ -198,5 +202,10 @@ export function placeholderMinds() {
     writeBible: async (seed) => free('bible', placeholderBible(seed)),
     decide: async (hour) => free(`mind of ${hour.name}`, placeholderDecision(hour)),
     narrate: async (hour) => free('narrator', placeholderNarration(hour)),
+    writeChronicle: async ({ day, ticks }) =>
+      free(`chronicle of day ${day}`, {
+        title: `Day ${day}`,
+        text: ticks.filter((t) => t.headline !== 'The night passes').map((t) => `${t.clock.split(', ')[1]}: ${t.headline}.`).join(' ') || 'A quiet day.',
+      }),
   };
 }

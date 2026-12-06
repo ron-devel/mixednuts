@@ -60,6 +60,8 @@ function tickItem(tick, isNew = false) {
   const li = el('li', null, isNew ? 'new' : '');
   li.dataset.n = tick.n;
   li.append(el('div', `${tick.clock} · world dice ${tick.roll}/20`, 'when'), el('h3', tick.headline));
+  const moment = state?.pictures?.moment?.[tick.n];
+  if (moment) li.append(pictureOf(moment, tick.headline, 'moment'));
   for (const paragraph of String(tick.prose).split(/\n\s*\n/)) li.append(el('p', paragraph.trim()));
   if (tick.detail) li.append(hourDetail(tick.detail));
   return li;
@@ -78,13 +80,27 @@ function needBar(need, value) {
 }
 
 /** One card per character: what anyone could see; for admins, their mind too. */
-const pictureOf = (id, alt, className) => {
+function pictureOf(id, alt, className) {
   const img = el('img', null, className);
   img.src = `/api/world/pictures/${id}`;
   img.alt = alt;
   img.loading = 'lazy';
   return img;
-};
+}
+
+/** The chronicle: one short post per world day, newest first, with that day's pictures. */
+function renderChronicle(view) {
+  const entries = view.chronicle ?? [];
+  $('chronicle-section').hidden = !entries.length;
+  $('chronicle').replaceChildren(
+    ...entries.map((entry) => {
+      const article = el('article');
+      article.append(el('div', `Day ${entry.day}`, 'when'), el('h3', entry.title));
+      for (const paragraph of String(entry.text).split(/\n\s*\n/)) article.append(el('p', paragraph.trim()));
+      return article;
+    }),
+  );
+}
 
 function card(name, c, sheet, admin, portrait) {
   const div = el('div', null, `card ${c.status}`);
@@ -133,6 +149,7 @@ function showStatus(status) {
   if (!status) return;
   if (state) state.status = status;
   const parts = [
+    status.seeding ? `Writing a new world from "${status.seeding}" (Opus takes a few minutes)` : '',
     status.state === 'running' ? `Running, next hour in ${inMinutes(status.nextTickAt)}` : 'Paused',
     `${status.ticks} hours so far`,
     status.narrator === 'claude' ? 'minds by Claude' : 'placeholder minds',
@@ -140,16 +157,24 @@ function showStatus(status) {
   if (state?.me?.admin) {
     parts.push(`today $${status.spentTodayUsd.toFixed(3)} of $${status.budgetUsd}`);
     if (status.pictures) {
-      parts.push(`pictures $${status.pictureSpentTodayUsd.toFixed(2)} of $${status.pictureBudgetUsd}${status.picturesMissing ? `, ${status.picturesMissing} to paint` : ''}`);
+      const waiting = status.picturesMissing + (status.momentsWaiting ?? 0);
+      parts.push(`pictures $${status.pictureSpentTodayUsd.toFixed(2)} of $${status.pictureBudgetUsd}${waiting ? `, ${waiting} to paint` : ''}`);
     }
   }
-  $('status').textContent = parts.join(' · ');
+  if (state?.me?.admin && status.seedError) parts.push(`last new world failed: ${status.seedError}`);
+  $('status').textContent = parts.filter(Boolean).join(' · ');
   if (state?.me?.admin && document.activeElement !== $('speed')) $('speed').value = status.tickMinutes;
 }
 
 function render(view) {
   state = view;
   const { bible } = view;
+  $('admin').hidden = !view.me.admin;
+  if (!bible) {
+    $('title').textContent = 'A world is being written…';
+    showStatus(view.status);
+    return;
+  }
   document.title = `${bible.title} · ${document.title.replace(/^.*· /, '')}`;
   $('title').textContent = bible.title;
   $('premise').textContent = bible.premise;
@@ -170,8 +195,8 @@ function render(view) {
     }),
   );
   renderPeople(view);
+  renderChronicle(view);
   $('ticks').replaceChildren(...view.ticks.map((t) => tickItem(t)));
-  $('admin').hidden = !view.me.admin;
   if (view.me.admin) {
     $('calls').replaceChildren(
       ...(view.recentCalls ?? []).map((c) =>
@@ -206,7 +231,7 @@ function connect() {
     const message = JSON.parse(event.data);
     if (message.type === 'tick') addTick(message.tick);
     if (message.type === 'status') showStatus(message.status);
-    if (message.type === 'world' || message.type === 'pictures') load();
+    if (['world', 'pictures', 'chronicle'].includes(message.type)) load();
     if (message.type !== 'status' && state?.me?.admin) load();
   };
   ws.onclose = () => {
@@ -244,7 +269,9 @@ async function admin(action, body = {}) {
         ? 'No tick (see the flight recorder).'
         : action === 'paint'
           ? `Painted ${result.painted} picture${result.painted === 1 ? '' : 's'}${result.status.picturesMissing ? `, ${result.status.picturesMissing} to go (press again, or they come with the next hours)` : ''}.`
-          : 'Done.';
+          : action === 'seed' && result.seeding
+            ? 'Opus is writing the world. It replaces this one when it is ready, in a few minutes.'
+            : 'Done.';
     await load();
   } catch (error) {
     $('admin-message').textContent = error.message;
