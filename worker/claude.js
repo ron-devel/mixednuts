@@ -1,5 +1,6 @@
-// Claude as the world's minds: writing the bible from a seed (Sonnet), each character deciding what to try
-// this hour (Haiku), and the narrator refereeing the hour (Sonnet). Every call returns what the flight recorder
+// Claude as the world's minds: writing the bible from a seed (Opus), each character deciding what to try
+// this hour and keeping their life so far (Haiku), and the narrator refereeing the hour and writing the
+// chronicle (Sonnet). Every call returns what the flight recorder
 // needs (model, usage, cost, time, request, reply, error) and never throws.
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
@@ -11,6 +12,7 @@ import {
   characterSystem,
   chroniclePrompt,
   chronicleSystem,
+  lifePrompt,
   narratorPrompt,
   narratorSystem,
   perceptionPrompt,
@@ -98,6 +100,11 @@ const Narration = z.object({
 const Chronicle = z.object({
   title: z.string(),
   text: z.string().describe('The day as a short blog post: 2 to 5 paragraphs'),
+  memo: z.string().describe('Private notes for yourself, never published: 2 to 4 sentences'),
+});
+
+const Life = z.object({
+  life: z.string().describe('Your life so far, in the first person: 4 to 8 sentences'),
 });
 
 // Built once: turning a schema into the API's format takes CPU time, and a Worker's tick has little.
@@ -106,7 +113,17 @@ const FORMATS = {
   decision: betaZodOutputFormat(Decision),
   narration: betaZodOutputFormat(Narration),
   chronicle: betaZodOutputFormat(Chronicle),
+  life: betaZodOutputFormat(Life),
 };
+
+/**
+ * Prompt caching: each part of a system is a cache breakpoint (at most 4 a request; we use 2). Hours are
+ * usually more than 5 minutes apart, so entries are kept for an hour (writing costs twice the input price,
+ * reading a twentieth to a tenth). Parts under the model's minimum (512 tokens) are simply not cached.
+ */
+const CACHE = { type: 'ephemeral', ttl: '1h' };
+const systemBlocks = (parts) =>
+  (Array.isArray(parts) ? parts : [parts]).filter(Boolean).map((text) => ({ type: 'text', text, cache_control: CACHE }));
 
 /**
  * One structured call. On Opus and Sonnet, refusal fallbacks are on: if the model declines, the API retries on
@@ -117,7 +134,7 @@ async function call(client, { purpose, model, system, prompt, format, effort, ma
     model,
     max_tokens: maxTokens,
     output_config: { effort, format },
-    system,
+    system: systemBlocks(system),
     messages: [{ role: 'user', content: prompt }],
   };
   if (model !== CHARACTER_MODEL) Object.assign(request, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
@@ -165,28 +182,38 @@ export function claudeMinds({ apiKey, baseURL }) {
       call(client, {
         purpose: `mind of ${name}`,
         model: CHARACTER_MODEL,
-        system: characterSystem(bible, name),
+        system: characterSystem(bible, name, state.characters[name].life),
         prompt: perceptionPrompt({ state, name, tick }),
         format: FORMATS.decision,
         effort: 'low',
       }),
-    narrate: ({ bible, ...hour }) =>
+    narrate: ({ bible, story, ...hour }) =>
       call(client, {
         purpose: 'narrator',
         model: NARRATOR_MODEL,
-        system: narratorSystem(bible),
+        system: narratorSystem(bible, story),
         prompt: narratorPrompt(hour),
         format: FORMATS.narration,
         effort: 'medium',
       }),
-    writeChronicle: ({ bible, day, ticks }) =>
+    writeChronicle: ({ bible, day, ticks, story }) =>
       call(client, {
         purpose: `chronicle of day ${day}`,
         model: NARRATOR_MODEL,
-        system: chronicleSystem(bible),
+        system: chronicleSystem(bible, story),
         prompt: chroniclePrompt({ day, ticks }),
         format: FORMATS.chronicle,
         effort: 'medium',
+      }),
+    // Same system as the character's hours (so it's read from the cache), their own memories only.
+    recallLife: ({ bible, name, day, life, memories }) =>
+      call(client, {
+        purpose: `life of ${name}, day ${day}`,
+        model: CHARACTER_MODEL,
+        system: characterSystem(bible, name, life),
+        prompt: lifePrompt({ day, life, memories }),
+        format: FORMATS.life,
+        effort: 'low',
       }),
   };
 }

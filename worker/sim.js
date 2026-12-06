@@ -11,7 +11,7 @@ export const MOMENTS_PER_DAY = 4;
  * Runs hour `tick`. Never changes `state`: gives the next state instead, or `error` (and no state) if the
  * narrator couldn't tell the hour, so a failed hour can simply be tried again. `records` are every call made.
  */
-export async function runHour({ minds, bible, state, tick, recent, random, momentsLeft = 0 }) {
+export async function runHour({ minds, bible, state, tick, recent, random, momentsLeft = 0, story = '' }) {
   const next = structuredClone(state);
   const records = [];
   const who = actors(next);
@@ -39,7 +39,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   if (!who.length) {
     told = { headline: 'The night passes', prose: `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.`, effects: [], witnessed: [] };
   } else {
-    const { record, result } = await minds.narrate({ bible, state: next, tick, recent, decisions, worldRoll, notes, momentsLeft });
+    const { record, result } = await minds.narrate({ bible, story, state: next, tick, recent, decisions, worldRoll, notes, momentsLeft });
     records.push(record);
     if (!result) return { error: record.error ?? 'the narrator gave no answer', records };
     told = result;

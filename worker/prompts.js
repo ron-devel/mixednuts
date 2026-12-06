@@ -1,9 +1,14 @@
-// What Claude is told. The bible and character sheets are the fixed parts of prompts; what changes each hour
-// (the clock, who is where, needs, memories, intentions) comes after them.
+// What Claude is told. Systems are lists of parts, most lasting first (the world, then who you are or the story
+// so far), so the API can keep them in its prompt cache; what changes each hour (the clock, who is where, needs,
+// memories, intentions) is the prompt after them.
 import { ASPECTS, EFFECT_TYPES, clockAt, companions, needWord } from './rules.js';
 
-/** The ticks the narrator sees in full; older ones will be folded into chapters (step 3). */
+/** The ticks the narrator sees in full; days before are in the story so far (the chronicle). */
 export const RECENT_TICKS = 10;
+/** Chronicle days the narrator rereads in full; earlier days by their title and the narrator's notes. */
+export const FULL_DAYS = 2;
+/** Earlier days kept in the story so far (the very oldest go). */
+export const STORY_DAYS = 60;
 
 // The world bible.
 
@@ -48,26 +53,41 @@ export function bibleText(bible, { secrets = true } = {}) {
 
 // A character deciding what to do this hour.
 
-export const characterSystem = (bible, name) => {
+/**
+ * A character's system, in two parts: what every character is told (the same for all of them, so it's cached
+ * once for the whole cast), then who this one is and their life so far (`life`, rewritten once a world day).
+ */
+export const characterSystem = (bible, name, life = '') => {
   const me = bible.characters.find((c) => c.name === name);
-  return `You are ${name}, ${me.role}, a person living in a small simulated world. You are not an assistant and you don't know you are in a simulation. Each hour you decide what you try to do, from your own personality, needs, feelings, goals and secrets.
+  const shared = `You play a person living in a small simulated world. You are not an assistant and you don't know you are in a simulation. Each hour you decide what you try to do, from your own personality, needs, feelings, goals and secrets.
 
-Stay in character. You only know what you have seen, heard or been told; others' secrets are hidden from you. You may lie, scheme, hesitate, fall in love, hold grudges, help, or change your mind, as ${name} would. What you try may fail: the world decides the outcome.
+Stay in character. You only know what you have seen, heard or been told; others' secrets are hidden from you. You may lie, scheme, hesitate, fall in love, hold grudges, help, or change your mind, as your person would. What you try may fail: the world decides the outcome.
 
-Answer with:
+When asked what you try this hour, answer with:
 - thought: your private thoughts this hour, in the first person (one to three sentences).
 - intention: what you try to do this hour, concretely (one sentence). Going somewhere, taking, giving, eating, talking, sleeping and doing nothing are all fine.
 - say: words you say out loud this hour, or "" if you say nothing.
 - mood: one word.
 
-# Who you are
-${me.personality}
+# The world you live in
+${bibleText(bible, { secrets: false })}`;
+  const own = `# Who you are
+You are ${name}, ${me.role}. ${me.personality}
 Your long-term goal: ${me.goal}
 Your secret (nobody else knows it): ${me.secret}
 
-# The world you live in
-${bibleText(bible, { secrets: false })}`;
+# Your life so far
+${life || 'Your story here is only beginning.'}`;
+  return [shared, own];
 };
+
+/** At the end of a world day, a character folds the day's memories into their life so far. */
+export function lifePrompt({ day, life, memories }) {
+  return `Day ${day} is over. What you remember of it (most recent last):
+${memories.length ? memories.map((m) => `- ${m}`).join('\n') : '- Nothing much.'}
+
+Rewrite "your life so far" for yourself, in the first person: 4 to 8 sentences. Keep what still matters from before${life ? '' : ' (there is nothing before: this was your first day here)'}, add what today changed (people, promises, debts, suspicions, hopes), and let small things fade. Only what you yourself know.`;
+}
 
 function holdingsText(holdings) {
   const items = Object.entries(holdings).filter(([, n]) => n > 0);
@@ -102,7 +122,7 @@ export function perceptionPrompt({ state, name, tick }) {
     `# What drives you (0 to 10)\n${Object.entries(c.drives).map(([d, v]) => `${d} ${v}`).join(', ')}`,
     `# How you feel about others (-10 to 10)\n${feelingsText(c.feelings)}`,
     `# Your goals\nLong-term: ${c.goals.long}\nToday: ${c.goals.today || 'not decided yet'}`,
-    `# What you remember (most recent last)\n${c.memories.length ? c.memories.map((m) => `- ${m}`).join('\n') : '- Nothing yet: this is where your story begins.'}`,
+    `# What you remember lately (most recent last)\n${c.memories.length ? c.memories.map((m) => `- ${m}`).join('\n') : '- Nothing new yet.'}`,
     'What do you try to do this hour?',
   ]
     .filter(Boolean)
@@ -140,7 +160,25 @@ Write:
 
 Effects must match the prose. Only use names exactly as they are written in the world.`;
 
-export const narratorSystem = (bible) => `${NARRATOR_SYSTEM}\n\n${bibleText(bible)}`;
+/** The narrator's system: the rules and the world, then the story so far (which changes once a world day). */
+export const narratorSystem = (bible, story = '') => [`${NARRATOR_SYSTEM}\n\n${bibleText(bible)}`, story];
+
+/**
+ * The story so far, from the chronicle (oldest first): the last FULL_DAYS in full, earlier days by title and
+ * the narrator's private notes (or the start of the entry, for days written before there were notes).
+ */
+export function storySoFar(chronicle) {
+  if (!chronicle.length) return '';
+  const days = chronicle.slice(-(STORY_DAYS + FULL_DAYS));
+  const left = chronicle.length - days.length;
+  const lines = days.map((d, i) => {
+    const full = i >= days.length - FULL_DAYS;
+    const notes = d.memo ? `\nYour notes: ${d.memo}` : '';
+    if (full) return `## Day ${d.day}: ${d.title}\n${d.text}${notes}`;
+    return `## Day ${d.day}: ${d.title}\n${d.memo || `${String(d.text).split(/\n\s*\n/)[0].slice(0, 400)}`}`;
+  });
+  return `# The story so far\nYour chronicle of the days before this one${left ? ` (the first ${left} days are left out)` : ''}, with your private notes. Keep the story consistent with it.\n\n${lines.join('\n\n')}`;
+}
 
 /** The changing part of the narrator's prompt: the state of the world, what happened recently, and this hour's intentions. */
 export function narratorPrompt({ state, tick, recent, decisions, worldRoll, notes, momentsLeft = 0 }) {
@@ -176,11 +214,13 @@ export function narratorPrompt({ state, tick, recent, decisions, worldRoll, note
 
 // The chronicle: the narrator looks back on each day of the world and writes it up as a short blog post.
 
-export const chronicleSystem = (bible) => `You are the narrator of a small simulated world, and at the end of each day you write the day's entry in the world's chronicle: a short blog post for the people who follow the world on a website.
+export const chronicleSystem = (bible, story = '') => [`You are the narrator of a small simulated world, and at the end of each day you write the day's entry in the world's chronicle: a short blog post for the people who follow the world on a website.
 
 Write it as a storyteller looking back on the day: what changed, who gained and who lost, what is brewing. Concrete, vivid, a little wry. Keep the secrets the characters still keep: hint, don't reveal. 2 to 5 short paragraphs, and a title that makes people want to read it.
 
-${bibleText(bible)}`;
+Then, for yourself only (never published), a memo: 2 to 4 plain sentences on what the day changed for the story: who knows which secret now, debts, alliances and grudges, threads left open. You will reread it on later days instead of the whole entry.
+
+${bibleText(bible)}`, story];
 
 export function chroniclePrompt({ day, ticks }) {
   const hours = ticks.map((t) => `### ${t.clock}: ${t.headline}\n${t.prose}`).join('\n\n');

@@ -97,6 +97,7 @@ function renderChronicle(view) {
       const article = el('article');
       article.append(el('div', `Day ${entry.day}`, 'when'), el('h3', entry.title));
       for (const paragraph of String(entry.text).split(/\n\s*\n/)) article.append(el('p', paragraph.trim()));
+      if (entry.memo) article.append(el('p', `Narrator's notes: ${entry.memo}`, 'secret small'));
       return article;
     }),
   );
@@ -124,7 +125,8 @@ function card(name, c, sheet, admin, portrait) {
     ([other, f]) => `${other}: ${Object.entries(f).filter(([, v]) => v).map(([a, v]) => `${a} ${signed(v)}`).join(', ') || 'neutral'}`,
   );
   if (feelings.length) mind.push(list(feelings, 'small'));
-  if (c.memories.length) mind.push(details(`Remembers (${c.memories.length})`, list([...c.memories].reverse(), 'small')));
+  if (c.life) mind.push(el('p', `Life so far: ${c.life}`, 'small'));
+  if (c.memories.length) mind.push(details(`Remembers lately (${c.memories.length})`, list([...c.memories].reverse(), 'small')));
   div.append(details('Mind', ...mind));
   return div;
 }
@@ -206,8 +208,22 @@ function render(view) {
       ),
     );
     $('events').replaceChildren(...(view.recentEvents ?? []).map((e) => el('li', `${e.at.slice(11, 19)} ${e.kind}: ${e.detail}`)));
+    renderResources(view.resources);
   }
   showStatus(view.status);
+}
+
+/** For admins: what this world uses of Cloudflare's free plan today, roughly. */
+function renderResources(r) {
+  if (!r) return;
+  const mb = (bytes) => `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  const share = (used, limit) => `${((100 * used) / limit).toFixed(used / limit < 0.01 ? 2 : 1)}%`;
+  $('resources').replaceChildren(
+    el('li', `Durable Object requests: ${r.requests} of ${r.limits.requestsPerDay.toLocaleString()} a day (${share(r.requests, r.limits.requestsPerDay)}), ${r.alarms} of them the clock`),
+    el('li', `Duration: about ${r.gbSecondsEstimate} of ${r.limits.gbSecondsPerDay.toLocaleString()} GB-s a day (${share(r.gbSecondsEstimate, r.limits.gbSecondsPerDay)}); the clock ran ${r.alarmSeconds} s`),
+    el('li', `Storage: ${mb(r.databaseBytes)} of ${(r.limits.storageBytes / 1024 ** 3).toFixed(0)} GB (${share(r.databaseBytes, r.limits.storageBytes)}), of which ${r.pictures} pictures ${mb(r.pictureBytes)}`),
+    el('li', `Since midnight UTC (${r.day}), counted by the world itself; exact numbers are in Cloudflare's dashboard under Workers & Pages.`),
+  );
 }
 
 async function load() {

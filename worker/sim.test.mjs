@@ -5,7 +5,7 @@ import { after, before, test } from 'node:test';
 import { startFakeClaude } from '../scripts/fake-claude.mjs';
 import { BIBLE_MODEL, CHARACTER_MODEL, NARRATOR_MODEL, claudeMinds } from './claude.js';
 import { placeholderBible, placeholderMinds } from './placeholder.js';
-import { bibleText, characterSystem, narratorPrompt, perceptionPrompt } from './prompts.js';
+import { FULL_DAYS, bibleText, characterSystem, narratorPrompt, narratorSystem, perceptionPrompt, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { applyEffects, initialState, passHour, trackedNeeds } from './rules.js';
 import { runHour } from './sim.js';
@@ -99,7 +99,7 @@ test('the hour passes: hunger, starving, sleep at 23, waking at 6, countdowns at
 test('prompts: characters see the world without others\' secrets; the narrator sees everything', () => {
   const bible = tinyBible();
   const s = initialState(bible);
-  const tom = characterSystem(bible, 'Tom');
+  const tom = characterSystem(bible, 'Tom').join('\n');
   assert.match(tom, /He lied to get here/, 'his own secret');
   assert.doesNotMatch(tom, /going blind/, 'not hers');
   assert.match(bibleText(bible), /going blind/);
@@ -245,7 +245,7 @@ test('the chronicle: the narrator writes each day up as a blog post', async () =
     assert.equal(kind, 'chronicle');
     assert.match(prompt, /^Day 3 of the world/);
     assert.match(prompt, /### Day 3, 09:00 \(morning\): Caught/);
-    return { title: 'Bread and betrayal', text: 'It was the day the bread ran out.' };
+    return { title: 'Bread and betrayal', text: 'It was the day the bread ran out.', memo: 'Ada knows Tom stole.' };
   };
   const { record, result } = await claudeMinds({ apiKey: 'test', baseURL: fake.url }).writeChronicle({
     bible: tinyBible(),
@@ -255,4 +255,60 @@ test('the chronicle: the narrator writes each day up as a blog post', async () =
   assert.equal(record.purpose, 'chronicle of day 3');
   assert.equal(fake.calls.at(-1).request.model, NARRATOR_MODEL);
   assert.equal(result.title, 'Bread and betrayal');
+  assert.equal(result.memo, 'Ada knows Tom stole.');
+});
+
+test('memory: the narrator rereads the story so far, the last days in full and earlier ones by its notes', () => {
+  const days = Array.from({ length: 5 }, (_, i) => ({ day: i + 1, title: `T${i + 1}`, text: `Long entry ${i + 1}.\n\nMore.`, memo: i === 0 ? '' : `Notes ${i + 1}.` }));
+  const story = storySoFar(days);
+  assert.equal(storySoFar([]), '');
+  assert.match(story, /## Day 1: T1\nLong entry 1\./, 'an old day without notes: the start of its entry');
+  assert.match(story, /## Day 2: T2\nNotes 2\./);
+  assert.doesNotMatch(story, /Long entry 2/, 'old days are not repeated in full');
+  for (let d = 6 - FULL_DAYS; d <= 5; d++) assert.match(story, new RegExp(`## Day ${d}: T${d}\nLong entry ${d}\.\n\nMore\.\nYour notes: Notes ${d}\.`));
+  const [rules, part] = narratorSystem(tinyBible(), story);
+  assert.match(rules, /Secret:/);
+  assert.equal(part, story);
+});
+
+test('memory: each character folds the day into a life so far, from their own memories only', async () => {
+  const bible = tinyBible();
+  const state = initialState(bible);
+  state.characters.Tom.life = 'I came here with nothing.';
+  fake.calls.length = 0;
+  script = ({ kind, prompt, system, name }) => {
+    assert.equal(kind, 'life');
+    assert.equal(name, 'Tom');
+    assert.match(system, /# Your life so far\nI came here with nothing\./);
+    assert.match(prompt, /^Day 2 is over/);
+    assert.match(prompt, /- Day 2, 09:00 \(morning\): Ada caught me\./);
+    return { life: 'I came here with nothing, and Ada caught me stealing.' };
+  };
+  const { record, result } = await claudeMinds({ apiKey: 'test', baseURL: fake.url }).recallLife({
+    bible, name: 'Tom', day: 2, life: state.characters.Tom.life, memories: ['Day 2, 09:00 (morning): Ada caught me.'],
+  });
+  assert.equal(record.model, CHARACTER_MODEL);
+  assert.match(result.life, /Ada caught me/);
+});
+
+test('prompt caching: the world is one cached part shared by the whole cast, then each person and their life', async () => {
+  const bible = tinyBible();
+  const state = initialState(bible);
+  state.characters.Ada.life = 'I keep the bakery.';
+  fake.calls.length = 0;
+  script = ({ kind }) =>
+    kind === 'decision'
+      ? { thought: 'Hm.', intention: 'Wait.', say: '', mood: 'calm' }
+      : { headline: 'Waiting', prose: 'They wait.', effects: [], witnessed: [], moment: NO_MOMENT };
+  await runHour({ minds: claudeMinds({ apiKey: 'test', baseURL: fake.url }), bible, state, tick: 1, recent: [], random: randomFrom(1), story: '# The story so far\nOnce.' });
+  const [ada, tom] = ['Ada', 'Tom'].map((n) => fake.calls.find((c) => c.kind === 'decision' && c.name === n).request.system);
+  for (const system of [ada, tom]) {
+    assert.equal(system.length, 2);
+    assert.ok(system.every((b) => b.type === 'text' && b.cache_control.type === 'ephemeral' && b.cache_control.ttl === '1h'));
+  }
+  assert.equal(ada[0].text, tom[0].text, 'the shared part is the same for everyone');
+  assert.doesNotMatch(ada[0].text, /Secret:/);
+  assert.match(ada[1].text, /I keep the bakery\./);
+  const narrator = fake.calls.find((c) => c.kind === 'narration').request.system;
+  assert.deepEqual(narrator.map((b) => b.text.slice(0, 22)), [narrator[0].text.slice(0, 22), '# The story so far\nOnc']);
 });

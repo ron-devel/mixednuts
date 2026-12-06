@@ -42,6 +42,11 @@ test('costs follow the price list', () => {
   assert.equal(costOf('claude-sonnet-5-5', usage), 12);
   assert.equal(costOf('some-new-model', usage), 12, 'unknown models are priced as Sonnet');
   assert.equal(costOf('claude-sonnet-5-5', { cache_read_input_tokens: 1_000_000 }), 0.1);
+  // Cache writes: 1.25 times the input price for 5 minutes, twice for an hour.
+  assert.equal(costOf('claude-sonnet-5-5', { cache_creation_input_tokens: 1_000_000 }), 2.5);
+  const split = { cache_creation_input_tokens: 2_000_000, cache_creation: { ephemeral_5m_input_tokens: 1_000_000, ephemeral_1h_input_tokens: 1_000_000 } };
+  assert.equal(costOf('claude-sonnet-5-5', split), 6.5);
+  assert.equal(costOf('claude-haiku-5-5', { cache_creation: { ephemeral_1h_input_tokens: 1_000_000 } }), 0.2);
 });
 
 test('the daily budget counts today only', () => {

@@ -85,16 +85,16 @@ The prompt is rebuilt every tick from layers. It never contains the full history
 | Layer | Content | Changes |
 | --- | --- | --- |
 | 1. World bible | Rules, seed, setting, tone | Never (cached) |
-| 2. Characters | Who they are, their goals | Rarely (cached) |
-| 3. Story so far | Chapter summaries | Every ~50 ticks |
+| 2. Characters | Who they are, their goals, their life so far | Once a world day (cached) |
+| 3. Story so far | The chronicle: last 2 days in full, earlier days by the narrator's notes | Once a world day (cached) |
 | 4. Recent events | Last ~10 ticks in full | Every tick |
 | 5. Now | Current state and any interventions | Every tick |
 
-- Every ~50 ticks, the narrator folds the oldest recent events into a new **chapter**. When chapters pile up, they're compressed into **ages**. The chronicle is readable on the site.
-- Each character keeps their own memories the same way (vivid recent ones, summarised older ones), so they hold grudges and remember favours.
+- **Built: the narrator's memory is the chronicle.** At the end of each world day the narrator writes the public entry and, for itself, a short memo (who knows which secret now, debts, alliances, open threads; admins see it under the entry). Every hour it rereads the story so far: the last 2 days in full, earlier days by title and memo (the oldest drop out after 60 days). Later, when days pile up: **chapters** and **ages** that fold many days into one.
+- **Built: each character's life so far.** At the end of each world day every character (Haiku) rewrites a short first-person "life so far" from their old one and that day's memories, their own only; then only their last 6 memories are kept word for word (up to 40 during a day). So they hold grudges and remember favours for good, at a few calls a day.
 - We manage memory ourselves rather than using the API's automatic compaction: the prompt stays stable for caching, the summaries become part of the site, and costs stay flat.
 
-**Prompt caching:** layers 1–2 are a fixed prefix, marked for caching. A cache entry lasts 5 minutes by default; if ticks are further apart, use the 1-hour cache.
+**Built: prompt caching.** Each system prompt is sent as parts, each a cache breakpoint with the 1-hour cache (hours are usually more than 5 minutes apart; writing costs 2× the input price, reading 0.05× on Sonnet and 0.1× on Haiku): for characters, first the world as all of them know it (the same for the whole cast, so it's written once), then who this one is and their life so far; for the narrator, the rules and the world, then the story so far. `cost.js` prices cache writes by how long they're kept.
 
 ## How big a world can be
 
@@ -237,8 +237,9 @@ The narrator's prose is most of the cost. To stay well inside the $100 monthly c
    - A daily budget: the world pauses itself when the day's Claude spending reaches it.
 2. **Characters with their own minds, under pressure (built):** intention calls on Haiku, private memories, resources, optional body needs, countdowns, drives, relationships and goals; the narrator's effects are checked and clamped by `worker/rules.js`; character cards on the page, and each mind and each hour's workings for admins. Tested with the fake Claude.
    - Code: `rules.js` (the world's rules), `prompts.js`, `claude.js` (Claude's minds), `placeholder.js` (free minds), `sim.js` (one hour), `world.js` (storage, clock, views).
-   - Not yet: prompt caching (step 3), characters who stay awake at night.
-3. **Memory layers:** chapters, ages, caching, the chronicle page.
+   - Not yet: characters who stay awake at night.
+3. **Memory layers (built):** the chronicle with the narrator's notes as the story so far, each character's life so far, prompt caching. Not yet: chapters and ages for long-running worlds.
+   - Also: a rough meter of the world's Cloudflare use today (requests, duration, storage against the free plan) on the admin page.
 4. **Interventions:** the god panel.
 5. **The scene:** the three.js diorama with plans played out between ticks.
 6. **Extras:** character blogs, pictures, replay, several worlds.

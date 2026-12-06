@@ -3,8 +3,8 @@
 // ANTHROPIC_BASE_URL (`npm run dev:fake` does), or start it from a test with `startFakeClaude({ respond })`.
 //
 // `respond({ kind, request, system, prompt, name })` gives the reply for one call: an object (the JSON the
-// model would write), or { refusal: true }, or { error: 500, message }. `kind` is 'bible', 'decision' or
-// 'narration'; `name` is the character, for decisions.
+// model would write), or { refusal: true }, or { error: 500, message }. `kind` is 'bible', 'decision',
+// 'narration', 'chronicle' or 'life'; `name` is the character, for decisions and lives.
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -14,6 +14,7 @@ const kindOf = (request) => {
   if ('intention' in props) return 'decision';
   if ('effects' in props) return 'narration';
   if ('text' in props && 'title' in props) return 'chronicle';
+  if ('life' in props) return 'life';
   return 'unknown';
 };
 
@@ -33,7 +34,7 @@ export async function startFakeClaude({ respond = defaultResponder, port = 0 } =
     const request = JSON.parse(body);
     const system = textOf(request.system);
     const prompt = textOf(request.messages?.at(-1)?.content);
-    const call = { kind: kindOf(request), request, system, prompt, name: system.match(/^You are ([^,]+),/)?.[1] ?? '' };
+    const call = { kind: kindOf(request), request, system, prompt, name: system.match(/# Who you are\nYou are ([^,]+),/)?.[1] ?? '' };
     calls.push(call);
     const reply = await respond(call);
     const usage = { input_tokens: Math.ceil((system.length + prompt.length) / 4), output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
@@ -83,7 +84,15 @@ export async function defaultResponder({ kind, prompt, name }) {
   }
   if (kind === 'chronicle') {
     const day = prompt.match(/^Day (\d+)/)?.[1] ?? '?';
-    return { title: `The fake chronicle, day ${day}`, text: `A day passed in the world.\n\n${prompt.split('\n').filter((l) => l.startsWith('### ')).length} hours were told.` };
+    return {
+      title: `The fake chronicle, day ${day}`,
+      text: `A day passed in the world.\n\n${prompt.split('\n').filter((l) => l.startsWith('### ')).length} hours were told.`,
+      memo: `Fake notes for day ${day}.`,
+    };
+  }
+  if (kind === 'life') {
+    const day = prompt.match(/^Day (\d+)/)?.[1] ?? '?';
+    return { life: `I am ${name}. By the end of day ${day} I had seen ${prompt.split('\n').filter((l) => l.startsWith('- ')).length} things worth remembering.` };
   }
   return { error: 400, message: `The fake Claude doesn't know this kind of request (${kind})` };
 }

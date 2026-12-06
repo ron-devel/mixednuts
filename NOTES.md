@@ -4,7 +4,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 ## In progress
 
-- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Steps 1 and 2 are built: characters decide on Haiku, the narrator referees on Sonnet, code keeps the books (resources, optional body needs, countdowns, drives, feelings, goals, memories). Tested against a fake Claude. Staging is set up (Access, secrets). Pictures from Venice (portraits, places, 4 moments per world day) and the daily chronicle are built; Opus 5.5 writes each world's bible, in the background. Next: a first real Claude world on staging (the owner hasn't picked a seed yet), then step 3 (memory layers, caching).
+- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Steps 1 and 2 are built: characters decide on Haiku, the narrator referees on Sonnet, code keeps the books (resources, optional body needs, countdowns, drives, feelings, goals, memories). Tested against a fake Claude. Staging is set up (Access, secrets). Pictures from Venice (portraits, places, 4 moments per world day) and the daily chronicle are built; Opus 5.5 writes each world's bible, in the background. Step 3 (memory) is built: the narrator rereads the chronicle and its own notes, each character keeps a "life so far", prompts are cached for an hour, and the admin page shows a rough Cloudflare meter. The drifting liner world runs on staging. Next (owner's order): a 2D view (deck plan with portraits moving, relationship web), then three.js.
 
 ## Decisions
 
@@ -24,6 +24,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 - **A running world must survive code changes:** pushes redeploy staging but keep the Preview's Durable Object storage. New columns and fields are added in place (`addColumn`, `?? defaults`); never reseed or wipe a world because of a code change. The owner doesn't want to re-seed and re-paint.
 - **Staging budget raised to $20 a day** (owner's call: Max credits expiring, wanted real play-testing).
 - **This repository's cloud sessions use the environment "lyrical"**, which now also allows docs.venice.ai.
+- **Memory as daily summaries, not chapters every ~50 ticks:** the chronicle already folds each day, so the narrator's notes ride on it (no extra call), and characters' lives are 8 Haiku calls a day. 1-hour cache because ticks are 5 to 20 minutes apart.
 
 ## Ideas for later
 

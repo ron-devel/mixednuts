@@ -5,14 +5,22 @@ import { DurableObject } from 'cloudflare:workers';
 import { claudeMinds } from './claude.js';
 import { addSpend, dayOf, overBudget } from './cost.js';
 import { placeholderMinds } from './placeholder.js';
-import { RECENT_TICKS } from './prompts.js';
+import { RECENT_TICKS, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
-import { clockAt, initialState } from './rules.js';
-import { MOMENTS_PER_DAY, runHour } from './sim.js';
+import { MEMORIES_AFTER_DAY, clockAt, initialState } from './rules.js';
+import { MOMENTS_PER_DAY, PARALLEL_MINDS, runHour } from './sim.js';
 import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
 
 /** Seconds between painting rounds while pictures are waiting (instead of waiting for the next hour). */
 const PAINT_AGAIN_MS = 20_000;
+
+/**
+ * Cloudflare's free plan, per day (UTC) unless said: Durable Object requests, duration (GB-seconds at 128 MB
+ * a Durable Object) and SQLite storage (in all). From developers.cloudflare.com/durable-objects/platform/pricing.
+ */
+export const FREE_LIMITS = { requestsPerDay: 100_000, gbSecondsPerDay: 13_000, storageBytes: 5 * 1024 ** 3 };
+/** A Durable Object stays awake (and counts duration) about 10 s after its last event before it hibernates. */
+const AWAKE_AFTER_S = 10;
 
 /** The world that starts by itself when nobody has seeded one yet (placeholder minds, free). */
 export const DEMO_SEED = 'A fishing village the winter the lighthouse went dark';
@@ -28,6 +36,8 @@ export class World extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.busy = false;
+    // Requests and alarm time since the last save to `usage` (saved at each alarm, not on every request).
+    this.meter = { requests: 0, alarms: 0, alarmMs: 0 };
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
       CREATE TABLE IF NOT EXISTS ticks (n INTEGER PRIMARY KEY, at TEXT, clock TEXT, roll INTEGER, headline TEXT, prose TEXT);
@@ -42,6 +52,45 @@ export class World extends DurableObject {
     // Columns added since a world was first made: added in place, so a running world carries on.
     this.addColumn('ticks', 'detail', 'TEXT'); // step 2: what happened inside each hour
     this.addColumn('pictures', 'tick', 'INTEGER'); // moments: the hour a picture belongs to
+    this.addColumn('chronicle', 'memo', 'TEXT'); // memory: the narrator's private notes on each day
+  }
+
+  /** Counts a request to this Durable Object, for the resources meter. */
+  count() {
+    this.meter.requests++;
+  }
+
+  /** Adds the counted requests and alarm time to today's totals (kept in `usage`). */
+  saveMeter() {
+    const day = dayOf(new Date());
+    const before = this.get('usage');
+    const usage = before?.day === day ? before : { day, requests: 0, alarms: 0, alarmMs: 0 };
+    for (const k of Object.keys(this.meter)) usage[k] = (usage[k] ?? 0) + this.meter[k];
+    this.meter = { requests: 0, alarms: 0, alarmMs: 0 };
+    this.set('usage', usage);
+    return usage;
+  }
+
+  /**
+   * A feeling for what this world uses of Cloudflare's free plan today: requests and alarm time counted here
+   * (at least: counts not yet saved are lost when the object is evicted), duration estimated from them, and
+   * storage measured. Cloudflare's dashboard has the exact numbers.
+   */
+  resources() {
+    const usage = this.saveMeter();
+    const pictures = this.sql.exec('SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(bytes)), 0) AS bytes FROM pictures').one();
+    const awakeS = usage.alarmMs / 1000 + (usage.alarms + usage.requests) * AWAKE_AFTER_S;
+    return {
+      day: usage.day,
+      requests: Math.round(usage.requests + usage.alarms),
+      alarms: usage.alarms,
+      alarmSeconds: Math.round(usage.alarmMs / 1000),
+      gbSecondsEstimate: Math.round(awakeS * 0.125),
+      databaseBytes: this.sql.databaseSize,
+      pictures: pictures.n,
+      pictureBytes: pictures.bytes,
+      limits: FREE_LIMITS,
+    };
   }
 
   addColumn(table, column, type) {
@@ -210,6 +259,7 @@ export class World extends DurableObject {
 
   /** One picture's bytes, for the Worker to serve. */
   picture(id) {
+    this.count();
     const rows = this.sql.exec('SELECT mime, bytes FROM pictures WHERE id = ?', Number(id)).toArray();
     return rows.length ? { mime: rows[0].mime, bytes: new Uint8Array(rows[0].bytes) } : null;
   }
@@ -288,6 +338,11 @@ export class World extends DurableObject {
     return Math.max(0, MOMENTS_PER_DAY - ((this.get('momentsByDay') ?? {})[day] ?? 0));
   }
 
+  /** The story so far, for the narrator: the chronicle, oldest day first. */
+  storySoFar() {
+    return storySoFar(this.sql.exec('SELECT day, title, text, memo FROM chronicle ORDER BY day').toArray());
+  }
+
   /** When a world day has ended, the narrator writes it up for the chronicle (tried twice at most). */
   async writeChronicle() {
     const due = this.get('chronicleDue');
@@ -302,12 +357,14 @@ export class World extends DurableObject {
     }
     this.busy = true;
     try {
-      const { record, result } = await minds.writeChronicle({ bible: this.get('bible'), day: due.day, ticks });
+      const story = storySoFar(this.sql.exec('SELECT day, title, text, memo FROM chronicle WHERE day < ? ORDER BY day', due.day).toArray());
+      const { record, result } = await minds.writeChronicle({ bible: this.get('bible'), day: due.day, ticks, story });
       if (minds.kind === 'claude') this.recordCall(record, this.lastTick());
       if (result) {
         this.sql.exec(
-          'INSERT INTO chronicle (day, at, title, text) VALUES (?, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET at = excluded.at, title = excluded.title, text = excluded.text',
-          due.day, new Date().toISOString(), String(result.title).slice(0, 200), String(result.text),
+          `INSERT INTO chronicle (day, at, title, text, memo) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(day) DO UPDATE SET at = excluded.at, title = excluded.title, text = excluded.text, memo = excluded.memo`,
+          due.day, new Date().toISOString(), String(result.title).slice(0, 200), String(result.text), String(result.memo ?? ''),
         );
         this.set('chronicleDue', null);
         this.broadcast({ type: 'chronicle', day: due.day });
@@ -315,6 +372,50 @@ export class World extends DurableObject {
         this.set('chronicleDue', null);
         this.event('error', `no chronicle for day ${due.day}: ${record.error}`);
       } else this.set('chronicleDue', { ...due, tries: 1 });
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /**
+   * When a world day has ended, each character folds the day's memories into their life so far (Haiku, from
+   * their own memories only), and keeps only the last few memories word for word. A character whose call fails
+   * is tried once more; then their memories simply wait for the next day.
+   */
+  async writeLives() {
+    const due = this.get('livesDue');
+    if (!due || this.busy) return;
+    const minds = this.minds();
+    if (minds.kind === 'claude' && this.claudeBlocked()) return;
+    const bible = this.get('bible');
+    const state = this.get('state');
+    const tries = due.tries ?? {};
+    const names = Object.keys(state.characters).filter((n) => !(due.done ?? []).includes(n) && state.characters[n].memories.length > 0 && (tries[n] ?? 0) < 2);
+    if (!names.length) {
+      this.set('livesDue', null);
+      return;
+    }
+    this.busy = true;
+    try {
+      const done = [...(due.done ?? [])];
+      for (let i = 0; i < names.length; i += PARALLEL_MINDS) {
+        await Promise.all(
+          names.slice(i, i + PARALLEL_MINDS).map(async (name) => {
+            const c = state.characters[name];
+            const { record, result } = await minds.recallLife({ bible, name, day: due.day, life: c.life ?? '', memories: c.memories });
+            if (minds.kind === 'claude') this.recordCall(record, this.lastTick());
+            if (result?.life) {
+              c.life = String(result.life).slice(0, 3000);
+              c.memories = c.memories.slice(-MEMORIES_AFTER_DAY);
+              done.push(name);
+            } else tries[name] = (tries[name] ?? 0) + 1;
+          }),
+        );
+      }
+      // Nothing else changes the state meanwhile: ticks wait while the world is busy.
+      this.set('state', state);
+      const left = Object.keys(state.characters).filter((n) => !done.includes(n) && state.characters[n].memories.length > 0 && (tries[n] ?? 0) < 2);
+      this.set('livesDue', left.length ? { ...due, done, tries } : null);
     } finally {
       this.busy = false;
     }
@@ -337,6 +438,17 @@ export class World extends DurableObject {
   }
 
   async alarm() {
+    const started = Date.now();
+    this.meter.alarms++;
+    try {
+      await this.ring();
+    } finally {
+      this.meter.alarmMs += Date.now() - started;
+      this.saveMeter();
+    }
+  }
+
+  async ring() {
     const pending = this.get('pendingSeed');
     if (pending) {
       // A new world is waiting for its bible (Opus can take minutes; an alarm may run for 15).
@@ -358,6 +470,7 @@ export class World extends DurableObject {
       if (this.get('status') === 'running' && due) await this.runTick('clock');
       await this.paintSome();
       await this.writeChronicle();
+      await this.writeLives();
     } catch (error) {
       this.event('error', `tick failed: ${error?.message ?? error}`);
     } finally {
@@ -392,7 +505,16 @@ export class World extends DurableObject {
       }
       const n = this.lastTick() + 1;
       const random = randomFrom(this.get('rngState'));
-      const hour = await runHour({ minds, bible, state, tick: n, recent: this.recentTicks(RECENT_TICKS), random, momentsLeft: this.momentsLeft(n) });
+      const hour = await runHour({
+        minds,
+        bible,
+        state,
+        tick: n,
+        recent: this.recentTicks(RECENT_TICKS),
+        random,
+        momentsLeft: this.momentsLeft(n),
+        story: this.storySoFar(),
+      });
       this.set('rngState', random.state);
       // The placeholder's calls cost nothing and would only fill the recorder.
       if (minds.kind === 'claude') for (const record of hour.records) this.recordCall(record, n);
@@ -414,8 +536,11 @@ export class World extends DurableObject {
         this.set('momentsByDay', { [day]: (byDay[day] ?? 0) + 1 });
         this.set('momentQueue', [...(this.get('momentQueue') ?? []), { tick: n, ...moment }]);
       }
-      // The last hour of a world day: the narrator writes the day up next.
-      if (clockAt(n + 1).day > clockAt(n).day) this.set('chronicleDue', { day: clockAt(n).day });
+      // The last hour of a world day: the narrator writes the day up next, and everyone folds it into their life.
+      if (clockAt(n + 1).day > clockAt(n).day) {
+        this.set('chronicleDue', { day: clockAt(n).day });
+        this.set('livesDue', { day: clockAt(n).day });
+      }
       if (cause !== 'clock') this.event('tick', `tick ${n} run by hand`);
       // Watchers get the public part; admins reload the full view when a tick arrives.
       this.broadcast({ type: 'tick', tick: publicTick(tick) });
@@ -433,6 +558,7 @@ export class World extends DurableObject {
    * or if the world was made before step 2.
    */
   async view({ admin = false, ticks = 30 } = {}) {
+    this.count();
     if (!this.get('bible') && this.get('pendingSeed')) {
       // The very first world is still being written.
       return { bible: null, state: null, status: this.status(), ticks: [], pictures: {}, chronicle: [] };
@@ -467,7 +593,8 @@ export class World extends DurableObject {
       status: this.status(),
       ticks: recent.map((t) => ({ ...t, detail: parse(t.detail) })),
       pictures: this.pictureIndex(),
-      chronicle: this.chronicle(),
+      chronicle: this.chronicle({ admin: true }),
+      resources: this.resources(),
     };
     if (admin) {
       view.recentCalls = this.sql
@@ -478,9 +605,9 @@ export class World extends DurableObject {
     return view;
   }
 
-  /** The chronicle, newest day first. */
-  chronicle(limit = 14) {
-    return this.sql.exec('SELECT day, title, text FROM chronicle ORDER BY day DESC LIMIT ?', limit).toArray();
+  /** The chronicle, newest day first; the narrator's private notes only for admins. */
+  chronicle({ admin = false, limit = 14 } = {}) {
+    return this.sql.exec(`SELECT day, title, text${admin ? ', memo' : ''} FROM chronicle ORDER BY day DESC LIMIT ?`, limit).toArray();
   }
 
   status() {
@@ -514,6 +641,7 @@ export class World extends DurableObject {
    * done; if that fails, the current world carries on and the status says why.
    */
   async start({ seed, narrator = 'placeholder', tickMinutes, seedNumber, pictures = false, by = 'admin' }) {
+    this.count();
     seed = String(seed ?? '').trim().slice(0, 2000);
     if (!seed) throw new Error('A seed is needed.');
     if (!['placeholder', 'claude'].includes(narrator)) throw new Error('Unknown narrator.');
@@ -568,6 +696,7 @@ export class World extends DurableObject {
     this.set('momentQueue', []);
     this.set('momentsByDay', {});
     this.set('chronicleDue', null);
+    this.set('livesDue', null);
     this.set('seedError', null);
     this.set('tickMinutes', minutes);
     this.set('status', 'running');
@@ -579,6 +708,7 @@ export class World extends DurableObject {
   }
 
   pause() {
+    this.count();
     this.set('status', 'paused');
     this.event('paused', 'by an admin');
     this.schedule();
@@ -587,6 +717,7 @@ export class World extends DurableObject {
   }
 
   resume() {
+    this.count();
     if (!this.get('bible')) throw new Error('There is no world yet.');
     this.set('status', 'running');
     this.event('resumed', 'by an admin');
@@ -596,6 +727,7 @@ export class World extends DurableObject {
   }
 
   setSpeed(tickMinutes) {
+    this.count();
     const minutes = Math.round(Number(tickMinutes));
     if (!(minutes >= 1 && minutes <= 1440)) throw new Error('Tick every 1 to 1440 minutes.');
     this.set('tickMinutes', minutes);
@@ -607,8 +739,10 @@ export class World extends DurableObject {
 
   /** Runs a tick now (by hand); the clock starts counting again from here. */
   async tickNow() {
+    this.count();
     const tick = await this.runTick('hand');
     await this.writeChronicle();
+    await this.writeLives();
     this.schedule();
     this.broadcast({ type: 'status', status: this.status() });
     return { tick, status: this.status() };
@@ -616,6 +750,7 @@ export class World extends DurableObject {
 
   /** Paints missing pictures now (by hand), trying again the ones that failed. */
   async paintNow() {
+    this.count();
     if (!this.get('pictures')) {
       if (!this.env.VENICE_API_KEY) throw new Error('Pictures need a Venice API key (VENICE_API_KEY).');
       this.set('pictures', true);
@@ -628,6 +763,7 @@ export class World extends DurableObject {
 
   /** Everything, for download: the flight recorder included. */
   exportAll() {
+    this.count();
     const meta = Object.fromEntries(this.sql.exec('SELECT key, value FROM meta').toArray().map((r) => [r.key, parse(r.value)]));
     const calls = this.sql.exec('SELECT * FROM calls ORDER BY id').toArray().map((c) => ({ ...c, request: parse(c.request), reply: parse(c.reply) }));
     return {
@@ -643,6 +779,7 @@ export class World extends DurableObject {
 
   // Live watchers.
   async fetch(request) {
+    this.count();
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected a WebSocket', { status: 426 });
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
@@ -651,6 +788,8 @@ export class World extends DurableObject {
   }
 
   webSocketMessage(ws, message) {
+    // Cloudflare bills incoming WebSocket messages as a twentieth of a request each.
+    this.meter.requests += 1 / 20;
     if (message === 'ping') ws.send(json({ type: 'pong' }));
   }
 

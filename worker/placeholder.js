@@ -206,6 +206,10 @@ export function placeholderMinds() {
       free(`chronicle of day ${day}`, {
         title: `Day ${day}`,
         text: ticks.filter((t) => t.headline !== 'The night passes').map((t) => `${t.clock.split(', ')[1]}: ${t.headline}.`).join(' ') || 'A quiet day.',
+        memo: `Day ${day}: ${ticks.length} hours told.`,
       }),
+    // The placeholder keeps the gist: the last few memories, added to what came before.
+    recallLife: async ({ name, day, life, memories }) =>
+      free(`life of ${name}, day ${day}`, { life: [life, ...memories.slice(-3)].filter(Boolean).join(' ').slice(-800) }),
   };
 }

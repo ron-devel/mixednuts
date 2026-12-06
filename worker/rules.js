@@ -33,8 +33,10 @@ const WORLD_EFFECTS = ['world', 'countdown'];
 
 /** How far one effect may push a soft number in one hour, so a single tick can't flip a character. */
 export const MAX_STEP = { drive: 3, feeling: 3, need: 25 };
-/** Memories each character keeps in full (older ones are folded into summaries in step 3). */
-export const MEMORY_LIMIT = 15;
+/** Memories each character keeps word for word; at the end of each world day they're folded into their life so far. */
+export const MEMORY_LIMIT = 40;
+/** Memories kept word for word after the day is folded in, so the next morning still remembers last night. */
+export const MEMORIES_AFTER_DAY = 6;
 /** Hours when everyone goes to sleep and wakes up (unless the narrator says otherwise). */
 export const BEDTIME = 23;
 export const WAKE_TIME = 6;
@@ -75,6 +77,7 @@ export function initialState(bible) {
       goals: { long: c.goal, today: '' },
       mood: 'calm',
       memories: [],
+      life: '',
     };
   }
   for (const b of bible.bonds ?? []) {
