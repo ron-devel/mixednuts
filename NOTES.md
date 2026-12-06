@@ -4,7 +4,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 ## In progress
 
-- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Step 1 is built (`worker/`, `src/sim/`): one world, ticks on an alarm, live page, admin, export, daily budget. Claude narration is written but not yet tried for real: no key in a session yet. Next: set the Cloudflare secrets and Access (see `README.md`), try Claude on staging, then step 2.
+- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Step 1 is built (`worker/`, `src/sim/`): one world, ticks on an alarm, live page, admin, export, daily budget. Staging is set up: Access (Worker-level, "Cloudflare account", previews only) and all four secrets work. Claude narration is ready to try on staging. Next: a first Claude world on staging, then step 2.
 
 ## Decisions
 
@@ -19,3 +19,8 @@ Longer-lived state: what is in progress, and what was decided and why.
 ## Ideas for later
 
 All written up in `design/ideas.md`: the daily nut (mixednuts grows itself), party games hosted by Claude, email address agents, photo tools, scheduled agents, a second brain, and a chat agent.
+
+## Lessons
+
+- **Secrets for staging:** the dashboard only sets Production and Previews Base, and Base secrets reach only Previews created afterwards. For the existing `staging` Preview the owner ran `npx wrangler preview secret put NAME --name staging` on their own computer. `/admin/` names any setting the Worker can't see.
+- **Worker-level Access blocks WebSockets,** so on staging the viewer falls back to checking every 30 seconds.
