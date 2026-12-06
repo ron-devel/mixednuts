@@ -52,7 +52,7 @@ A model left alone tends to be polite: conflicts soften, everyone gets along, th
 
 **Kept by our code (hard facts, can't be talked away):**
 - **Resources:** food, firewood, money, medicine, boats, whatever the bible says matters, and who owns how much. They run down by rules each tick (people eat, fires burn), and scarcity is a seed's best friend (the last ferry, the long winter).
-- **Bodies:** hunger, tiredness, cold, health. They change by rules each tick; eating needs food you have.
+- **Bodies (only when the world is about survival):** hunger, energy, health. The bible lists which ones a world tracks, and leaves the list empty unless survival is central (a siege, a shipwreck, zombies, the polar station). Tracking them costs nothing in code; the cost is putting them in every prompt and having the narrator manage them, so a world about love or ambition doesn't. Tracking hunger or energy brings health with it. People still sleep in every world (23:00 to 06:00): a night when everyone sleeps passes without any Claude call.
 - **Countdowns:** deadlines from the seed ("the ferry stops in 60 days"), visible to everyone.
 
 **Kept as numbers, changed by the narrator (soft, with reasons):**
@@ -174,8 +174,8 @@ A seed with tension built in makes a good world. Candidates:
 
 ## Developing it together
 
-- **Local loop:** `npm run dev` runs the Worker, Durable Objects and alarms on one machine with `wrangler dev`, including in a Claude cloud session, where a headless browser can screenshot the viewer and read its console. Claude runs in that loop need a Claude API key in the session's environment (as the variable `ANTHROPIC_API_KEY`); without one the placeholder narrator is used.
-- **A fake Claude for tests:** a small local server that answers like the Claude API, pointed at by the real Claude code (the SDK's base URL). Its replies come from scripts, so tests can make characters do exactly what a test needs (a betrayal, a refusal, an API error, a slow reply), cost nothing, and still exercise the real request and parsing code. Real Claude runs are then only needed to judge the writing.
+- **Local loop:** `npm run dev` runs the Worker, Durable Objects and alarms on one machine with `wrangler dev`, including in a Claude cloud session, where a headless browser can screenshot the viewer and read its console. Without a key, worlds use the placeholder minds (simple rules: eat when hungry, take, ask, steal, search, talk, wander).
+- **A fake Claude (built, `scripts/fake-claude.mjs`):** a small local server that answers like the Claude API, pointed at by the real Claude code (the SDK's base URL, `ANTHROPIC_BASE_URL`). Tests script its replies to make characters do exactly what a test needs (a theft, a refusal, an API error) at no cost, through the real request and parsing code (`worker/sim.test.mjs`). `npm run dev:fake` runs the site with it, so a "Claude" world can be seeded locally. Real Claude runs are then only needed to judge the writing.
 - **Flight recorder:** each world records every Claude call (model, prompt, reply, tokens, cost, time taken, errors) next to its ticks. When something goes wrong on staging, export the world and hand it over: it says exactly what happened.
 - **Cloudflare's logs:** `wrangler.jsonc` turns on Workers Logs, so errors show up in the dashboard (**Workers & Pages → mixednuts → Logs**) to copy from. Later, a read-only Cloudflare API token would let a Claude session query them itself, and an Access service token would let it download exports from behind the login.
 - **No deploys from a session:** pushing to `staging` stays the only way anything goes live.
@@ -225,7 +225,9 @@ The narrator's prose is most of the cost. To stay well inside the $100 monthly c
    - A page that shows the ticks arriving live, and an export button.
    - Admin (seed, pause, resume, tick now) only for approved emails: the Worker checks Cloudflare Access's signed token itself, because Workers with static files don't receive `ctx.access`.
    - A daily budget: the world pauses itself when the day's Claude spending reaches it.
-2. **Characters with their own minds, under pressure:** intention calls on Haiku, private memories, needs, resources, drives, relationships and goals, the character view. Tested with the fake Claude.
+2. **Characters with their own minds, under pressure (built):** intention calls on Haiku, private memories, resources, optional body needs, countdowns, drives, relationships and goals; the narrator's effects are checked and clamped by `worker/rules.js`; character cards on the page, and each mind and each hour's workings for admins. Tested with the fake Claude.
+   - Code: `rules.js` (the world's rules), `prompts.js`, `claude.js` (Claude's minds), `placeholder.js` (free minds), `sim.js` (one hour), `world.js` (storage, clock, views).
+   - Not yet: prompt caching (step 3), characters who stay awake at night.
 3. **Memory layers:** chapters, ages, caching, the chronicle page.
 4. **Interventions:** the god panel.
 5. **The scene:** the three.js diorama with plans played out between ticks.

@@ -27,6 +27,12 @@
         </details>
       </section>
 
+      <section>
+        <h2>People</h2>
+        <p id="stores" class="small"></p>
+        <div id="cards" class="cards"></div>
+      </section>
+
       <section id="admin" class="admin" hidden>
         <h2>Admin</h2>
         <div class="row">
@@ -41,10 +47,10 @@
           <label for="seed">New world from a seed (replaces this one)</label>
           <textarea id="seed" rows="2" placeholder="A fishing village the winter the lighthouse went dark"></textarea>
           <div class="row">
-            <label>Narrator
+            <label>Minds
               <select id="narrator">
-                <option value="placeholder">Placeholder (free)</option>
-                <option value="claude">Claude Sonnet 5.5</option>
+                <option value="placeholder">Placeholder minds (free)</option>
+                <option value="claude">Claude (Haiku 5.5 characters, Sonnet 5.5 narrator)</option>
               </select>
             </label>
             <label>Every <input id="seed-minutes" type="number" min="1" max="1440" value="20" /> min</label>

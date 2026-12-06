@@ -23,12 +23,93 @@ async function api(path, options = {}) {
   return data;
 }
 
+const details = (summary, ...children) => {
+  const d = el('details');
+  d.append(el('summary', summary), ...children);
+  return d;
+};
+const list = (items, className) => {
+  const ul = el('ul', null, className);
+  ul.append(...items.map((text) => el('li', text)));
+  return ul;
+};
+const signed = (n) => (n > 0 ? `+${n}` : String(n));
+const amounts = (things) =>
+  Object.entries(things ?? {})
+    .filter(([, n]) => n > 0)
+    .map(([what, n]) => `${n} ${what}`)
+    .join(', ') || 'nothing';
+
+/** For admins: what happened inside an hour (who tried what, the dice, what changed and what the rules refused). */
+function hourDetail(detail) {
+  const minds = Object.entries(detail.decisions ?? {}).map(
+    ([name, d]) => `${name} (dice ${d.roll}) tries: ${d.intention}${d.say ? ` Says: “${d.say}”` : ''} Thinks: ${d.thought}`,
+  );
+  const changes = (detail.applied ?? []).map((a) =>
+    [a.type, a.character, a.target && `→ ${a.target}`, a.key, a.amount ? signed(a.amount) : '', a.text && `(${a.text})`].filter(Boolean).join(' '),
+  );
+  const refused = (detail.rejected ?? []).map((r) => `${r.effect.type} ${r.effect.character ?? ''} ${r.effect.key ?? ''}: ${r.why}`);
+  const parts = [list(minds.length ? minds : ['Nobody awake.'])];
+  if (detail.notes?.length) parts.push(el('h4', 'Also this hour'), list(detail.notes));
+  parts.push(el('h4', 'Changes'), list(changes.length ? changes : ['None.']));
+  if (refused.length) parts.push(el('h4', 'Refused by the rules'), list(refused, 'refused'));
+  return details('Inside this hour', ...parts);
+}
+
 function tickItem(tick, isNew = false) {
   const li = el('li', null, isNew ? 'new' : '');
   li.dataset.n = tick.n;
-  li.append(el('div', `${tick.clock} · dice ${tick.roll}/20`, 'when'), el('h3', tick.headline));
+  li.append(el('div', `${tick.clock} · world dice ${tick.roll}/20`, 'when'), el('h3', tick.headline));
   for (const paragraph of String(tick.prose).split(/\n\s*\n/)) li.append(el('p', paragraph.trim()));
+  if (tick.detail) li.append(hourDetail(tick.detail));
   return li;
+}
+
+/** A need as a small bar. Hunger is worse when full, the others when empty. */
+function needBar(need, value) {
+  const bad = need === 'hunger' ? value : 100 - value;
+  const row = el('div', null, 'need');
+  const bar = el('span', null, 'bar');
+  const fill = el('span', null, bad >= 70 ? 'fill bad' : bad >= 45 ? 'fill warn' : 'fill');
+  fill.style.width = `${value}%`;
+  bar.append(fill);
+  row.append(el('span', need), bar, el('span', String(value)));
+  return row;
+}
+
+/** One card per character: what anyone could see; for admins, their mind too. */
+function card(name, c, sheet, admin) {
+  const div = el('div', null, `card ${c.status}`);
+  div.append(el('h3', name), el('div', `${sheet?.role ?? ''} · ${c.status === 'awake' ? c.mood : c.status}`, 'small'));
+  div.append(el('div', `at ${c.location}`), el('div', `carries ${amounts(c.holdings)}`, 'small'));
+  for (const [need, value] of Object.entries(c.needs ?? {})) div.append(needBar(need, value));
+  if (!admin) return div;
+
+  const mind = [];
+  if (c.mind) {
+    mind.push(el('p', `“${c.mind.thought}”`, 'thought'));
+    mind.push(el('p', `Tries: ${c.mind.intention}`, 'small'));
+  }
+  mind.push(el('p', `Wants: ${c.goals.long}${c.goals.today ? ` Today: ${c.goals.today}` : ''}`, 'small'));
+  if (sheet?.secret) mind.push(el('p', `Secret: ${sheet.secret}`, 'secret small'));
+  mind.push(el('p', `Drives: ${Object.entries(c.drives).map(([d, v]) => `${d} ${v}`).join(', ')}`, 'small'));
+  const feelings = Object.entries(c.feelings).map(
+    ([other, f]) => `${other}: ${Object.entries(f).filter(([, v]) => v).map(([a, v]) => `${a} ${signed(v)}`).join(', ') || 'neutral'}`,
+  );
+  if (feelings.length) mind.push(list(feelings, 'small'));
+  if (c.memories.length) mind.push(details(`Remembers (${c.memories.length})`, list([...c.memories].reverse(), 'small')));
+  div.append(details('Mind', ...mind));
+  return div;
+}
+
+function renderPeople(view) {
+  const { state: world, bible } = view;
+  if (!world) return;
+  const deadlines = (world.countdowns ?? []).map((cd) => `${cd.name}: ${cd.days} day${cd.days === 1 ? '' : 's'}`);
+  $('stores').textContent = [`In common stores: ${amounts(world.stock)}`, ...deadlines].join(' · ');
+  $('cards').replaceChildren(
+    ...Object.entries(world.characters).map(([name, c]) => card(name, c, bible.characters.find((x) => x.name === name), view.me.admin)),
+  );
 }
 
 function inMinutes(iso) {
@@ -43,7 +124,7 @@ function showStatus(status) {
   const parts = [
     status.state === 'running' ? `Running, next hour in ${inMinutes(status.nextTickAt)}` : 'Paused',
     `${status.ticks} hours so far`,
-    status.narrator === 'claude' ? 'narrated by Claude' : 'placeholder narrator',
+    status.narrator === 'claude' ? 'minds by Claude' : 'placeholder minds',
   ];
   if (state?.me?.admin) parts.push(`today $${status.spentTodayUsd.toFixed(3)} of $${status.budgetUsd}`);
   $('status').textContent = parts.join(' · ');
@@ -59,11 +140,12 @@ function render(view) {
   $('places').replaceChildren(...bible.places.map((p) => el('li', `${p.name}: ${p.description}`)));
   $('people').replaceChildren(
     ...bible.characters.map((c) => {
-      const li = el('li', `${c.name}, ${c.role}. ${c.personality ?? ''} Wants: ${c.goal ?? ''}`);
+      const li = el('li', `${c.name}, ${c.role}. ${c.personality ?? ''}${c.goal ? ` Wants: ${c.goal}` : ''}`);
       if (c.secret) li.append(el('span', ` Secret: ${c.secret}`, 'secret'));
       return li;
     }),
   );
+  renderPeople(view);
   $('ticks').replaceChildren(...view.ticks.map((t) => tickItem(t)));
   $('admin').hidden = !view.me.admin;
   if (view.me.admin) {

@@ -1,54 +1,101 @@
-// Claude calls for the world: writing the bible from a seed, and narrating a tick.
-// Every call returns what the flight recorder needs (model, usage, cost, time, request, reply, error).
+// Claude as the world's minds: writing the bible from a seed (Sonnet), each character deciding what to try
+// this hour (Haiku), and the narrator refereeing the hour (Sonnet). Every call returns what the flight recorder
+// needs (model, usage, cost, time, request, reply, error) and never throws.
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { costOf } from './cost.js';
-import { BIBLE_SYSTEM, NARRATOR_SYSTEM, bibleText, biblePrompt, tickPrompt } from './narrator.js';
+import { BIBLE_SYSTEM, biblePrompt, characterSystem, narratorPrompt, narratorSystem, perceptionPrompt } from './prompts.js';
+import { ASPECTS, EFFECT_TYPES, NEEDS } from './rules.js';
 
 export const NARRATOR_MODEL = 'claude-sonnet-5-5';
+export const CHARACTER_MODEL = 'claude-haiku-5-5';
 
 const Bible = z.object({
   title: z.string().describe('A short, evocative title for the world'),
   premise: z.string().describe('The situation in one or two sentences'),
   setting: z.string(),
   tone: z.string(),
+  gameMasterStyle: z.string().describe('How the narrator should run this world: how gentle or harsh, how often to stir things up'),
   places: z.array(z.object({ name: z.string(), description: z.string() })),
+  needs: z.array(z.enum(NEEDS)).describe('Bodily needs to track; empty unless survival is central'),
+  resources: z.array(
+    z.object({
+      name: z.string(),
+      unit: z.string().describe('What one unit is, e.g. "loaf", "bundle", "coin"'),
+      description: z.string(),
+      worldStock: z.number().describe('Units in common stores at the start'),
+      relieves: z.enum(['hunger', 'energy', 'health', 'none']),
+      perUnit: z.number().describe('How much of that need one unit relieves (0 if none)'),
+    }),
+  ),
+  drives: z.array(z.string()).describe('4 to 6 drives that matter in this world'),
+  countdowns: z.array(z.object({ name: z.string(), days: z.number(), description: z.string() })),
   characters: z.array(
     z.object({
       name: z.string(),
       role: z.string(),
       personality: z.string(),
-      goal: z.string(),
+      goal: z.string().describe('Long-term goal'),
       secret: z.string(),
+      location: z.string().describe('One of the places, by exact name'),
+      holdings: z.array(z.object({ resource: z.string(), amount: z.number() })),
+      drives: z.array(z.object({ name: z.string(), value: z.number().describe('0 to 10') })),
     }),
   ),
-  gameMasterStyle: z.string().describe('How the narrator should run this world: how gentle or harsh, how often to stir things up'),
+  bonds: z.array(
+    z.object({
+      from: z.string(),
+      to: z.string(),
+      aspect: z.enum(ASPECTS),
+      value: z.number().describe('-10 to 10'),
+      why: z.string(),
+    }),
+  ),
 });
 
-const Tick = z.object({
+const Decision = z.object({
+  thought: z.string(),
+  intention: z.string(),
+  say: z.string(),
+  mood: z.string(),
+});
+
+const Narration = z.object({
   headline: z.string().describe('A few words'),
   prose: z.string().describe('1 to 3 short paragraphs, present tense'),
+  effects: z.array(
+    z.object({
+      type: z.enum(EFFECT_TYPES),
+      character: z.string(),
+      target: z.string(),
+      key: z.string(),
+      amount: z.number(),
+      text: z.string(),
+    }),
+  ),
+  witnessed: z.array(z.object({ character: z.string(), memory: z.string() })),
 });
 
+// Built once: turning a schema into the API's format takes CPU time, and a Worker's tick has little.
+const FORMATS = { bible: betaZodOutputFormat(Bible), decision: betaZodOutputFormat(Decision), narration: betaZodOutputFormat(Narration) };
+
 /**
- * One structured call to the narrator model. Refusal fallbacks are on: if the model declines, the API
- * retries on a fallback model it picks, and `response.model` says which model answered.
+ * One structured call. On Sonnet, refusal fallbacks are on: if the model declines, the API retries on a
+ * fallback model it picks, and `response.model` says which model answered. Haiku has no server-side fallback.
  */
-async function call(apiKey, { purpose, system, prompt, schema, effort }) {
+async function call(client, { purpose, model, system, prompt, format, effort }) {
   const request = {
-    model: NARRATOR_MODEL,
+    model,
     max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort, format: betaZodOutputFormat(schema) },
+    output_config: { effort, format },
     system,
     messages: [{ role: 'user', content: prompt }],
   };
-  const record = { purpose, model: NARRATOR_MODEL, request: { system, prompt, effort } };
+  if (model === NARRATOR_MODEL) Object.assign(request, { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+  const record = { purpose, model, request: { system, prompt, effort } };
   const started = Date.now();
   try {
-    const client = new Anthropic({ apiKey });
     const response = await client.beta.messages.parse(request);
     record.ms = Date.now() - started;
     record.model = response.model;
@@ -69,16 +116,30 @@ async function call(apiKey, { purpose, system, prompt, schema, effort }) {
   }
 }
 
-/** Claude writes the world bible from the seed. */
-export const writeBible = (apiKey, seed) =>
-  call(apiKey, { purpose: 'bible', system: BIBLE_SYSTEM, prompt: biblePrompt(seed), schema: Bible, effort: 'medium' });
-
-/** Claude narrates one tick. The bible goes in the system prompt, which stays the same tick after tick. */
-export const narrateTick = (apiKey, { bible, tick, recent, roll }) =>
-  call(apiKey, {
-    purpose: 'tick',
-    system: `${NARRATOR_SYSTEM}\n\n${bibleText(bible)}`,
-    prompt: tickPrompt({ tick, recent, roll }),
-    schema: Tick,
-    effort: 'medium',
-  });
+/** The world's minds, played by Claude. `baseURL` points the calls elsewhere (the fake Claude, in tests). */
+export function claudeMinds({ apiKey, baseURL }) {
+  const client = new Anthropic({ apiKey, ...(baseURL ? { baseURL } : {}), timeout: 180_000 });
+  return {
+    kind: 'claude',
+    writeBible: (seed) =>
+      call(client, { purpose: 'bible', model: NARRATOR_MODEL, system: BIBLE_SYSTEM, prompt: biblePrompt(seed), format: FORMATS.bible, effort: 'medium' }),
+    decide: ({ bible, state, name, tick }) =>
+      call(client, {
+        purpose: `mind of ${name}`,
+        model: CHARACTER_MODEL,
+        system: characterSystem(bible, name),
+        prompt: perceptionPrompt({ state, name, tick }),
+        format: FORMATS.decision,
+        effort: 'low',
+      }),
+    narrate: ({ bible, ...hour }) =>
+      call(client, {
+        purpose: 'narrator',
+        model: NARRATOR_MODEL,
+        system: narratorSystem(bible),
+        prompt: narratorPrompt(hour),
+        format: FORMATS.narration,
+        effort: 'medium',
+      }),
+  };
+}

@@ -1,18 +1,23 @@
-// One world: a Durable Object with its own SQLite database. It keeps the bible, the clock, every tick,
-// and a flight recorder of every Claude call; its alarm is the clock; watchers get each tick over a
-// WebSocket (with hibernation, so idle watchers cost nothing).
+// One world: a Durable Object with its own SQLite database. It keeps the bible, the world's state, every tick
+// (with what everyone thought and what changed), and a flight recorder of every Claude call; its alarm is the
+// clock; watchers get each tick over a WebSocket (with hibernation, so idle watchers cost nothing).
 import { DurableObject } from 'cloudflare:workers';
-import { narrateTick, writeBible } from './claude.js';
+import { claudeMinds } from './claude.js';
 import { addSpend, dayOf, overBudget } from './cost.js';
-import { RECENT_TICKS, clockAt, placeholderBible, placeholderTick } from './narrator.js';
+import { placeholderMinds } from './placeholder.js';
+import { RECENT_TICKS } from './prompts.js';
 import { randomFrom } from './rng.js';
+import { initialState } from './rules.js';
+import { runHour } from './sim.js';
 
-/** The world that starts by itself when nobody has seeded one yet (placeholder narrator, free). */
+/** The world that starts by itself when nobody has seeded one yet (placeholder minds, free). */
 export const DEMO_SEED = 'A fishing village the winter the lighthouse went dark';
 const DEMO_TICK_MINUTES = 5;
 
 const json = (v) => JSON.stringify(v);
 const parse = (s) => (s == null ? null : JSON.parse(s));
+/** A tick without what happened inside it (minds and books), for everyone. */
+const publicTick = ({ detail, ...tick }) => tick;
 
 export class World extends DurableObject {
   constructor(ctx, env) {
@@ -27,6 +32,16 @@ export class World extends DurableObject {
         cache_write_tokens INTEGER, cost_usd REAL, stop_reason TEXT, error TEXT, request TEXT, reply TEXT);
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, detail TEXT);
     `);
+    // Step 2 added what happened inside each hour.
+    if (!this.sql.exec('PRAGMA table_info(ticks)').toArray().some((c) => c.name === 'detail')) {
+      this.sql.exec('ALTER TABLE ticks ADD COLUMN detail TEXT');
+    }
+  }
+
+  /** The minds that play this world: Claude, or the free placeholder. */
+  minds() {
+    if (this.get('narrator') !== 'claude') return placeholderMinds();
+    return claudeMinds({ apiKey: this.env.ANTHROPIC_API_KEY, baseURL: this.env.ANTHROPIC_BASE_URL || undefined });
   }
 
   // Small helpers over the tables.
@@ -103,49 +118,43 @@ export class World extends DurableObject {
     }
   }
 
-  /** One tick: roll the dice, ask the narrator, keep the result, tell the watchers. */
+  /** One hour: every awake mind decides, the narrator tells what happens, the rules keep the books. */
   async runTick(cause) {
     if (this.busy) return null;
     const bible = this.get('bible');
-    if (!bible) return null;
+    const state = this.get('state');
+    if (!bible || !state) return null;
     this.busy = true;
     try {
-      const n = this.lastTick() + 1;
-      const random = randomFrom(this.get('rngState'));
-      const roll = random.roll(20);
-      this.set('rngState', random.state);
-
-      let told;
-      if (this.get('narrator') === 'claude') {
+      const minds = this.minds();
+      if (minds.kind === 'claude') {
         const blocked = this.claudeBlocked();
         if (blocked) {
           this.set('status', 'paused');
           this.event('paused', `The world paused itself: ${blocked}.`);
           return null;
         }
-        const { record, result } = await narrateTick(this.env.ANTHROPIC_API_KEY, {
-          bible,
-          tick: n,
-          recent: this.recentTicks(RECENT_TICKS),
-          roll,
-        });
-        this.recordCall(record, n);
-        if (!result) {
-          this.event('error', `tick ${n} not told: ${record.error}`);
-          return null;
-        }
-        told = result;
-      } else {
-        told = placeholderTick({ bible, seedNumber: this.get('seedNumber'), tick: n, roll });
+      }
+      const n = this.lastTick() + 1;
+      const random = randomFrom(this.get('rngState'));
+      const hour = await runHour({ minds, bible, state, tick: n, recent: this.recentTicks(RECENT_TICKS), random });
+      this.set('rngState', random.state);
+      // The placeholder's calls cost nothing and would only fill the recorder.
+      if (minds.kind === 'claude') for (const record of hour.records) this.recordCall(record, n);
+      if (hour.error) {
+        this.event('error', `hour ${n} not told: ${hour.error}`);
+        return null;
       }
 
-      const tick = { n, at: new Date().toISOString(), clock: clockAt(n).label, roll, headline: told.headline, prose: told.prose };
+      const tick = { ...hour.tick, at: new Date().toISOString() };
       this.sql.exec(
-        'INSERT INTO ticks (n, at, clock, roll, headline, prose) VALUES (?, ?, ?, ?, ?, ?)',
-        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.prose,
+        'INSERT INTO ticks (n, at, clock, roll, headline, prose, detail) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.prose, json(tick.detail),
       );
+      this.set('state', hour.state);
       if (cause !== 'clock') this.event('tick', `tick ${n} run by hand`);
-      this.broadcast({ type: 'tick', tick });
+      // Watchers get the public part; admins reload the full view when a tick arrives.
+      this.broadcast({ type: 'tick', tick: publicTick(tick) });
       return tick;
     } finally {
       this.busy = false;
@@ -154,15 +163,35 @@ export class World extends DurableObject {
 
   // What the Worker calls (RPC).
 
-  /** The world as watchers see it. Secrets stay hidden unless `admin`. Starts the demo world if there is none. */
+  /**
+   * The world as watchers see it: what anyone could see from outside (where people are, how they look, what
+   * they carry). Minds, secrets, feelings and goals only for `admin`. Starts the demo world if there is none,
+   * or if the world was made before step 2.
+   */
   async view({ admin = false, ticks = 30 } = {}) {
-    if (!this.get('bible')) await this.start({ seed: DEMO_SEED, narrator: 'placeholder', tickMinutes: DEMO_TICK_MINUTES, by: 'demo' });
+    if (!this.get('bible') || !this.get('state')) {
+      await this.start({ seed: DEMO_SEED, narrator: 'placeholder', tickMinutes: DEMO_TICK_MINUTES, by: 'demo' });
+    }
     const bible = this.get('bible');
-    const shown = admin
-      ? bible
-      : { ...bible, characters: bible.characters.map(({ secret, ...rest }) => rest), gameMasterStyle: undefined };
+    const state = this.get('state');
     const recent = this.sql.exec('SELECT * FROM ticks ORDER BY n DESC LIMIT ?', ticks).toArray();
-    const view = { bible: shown, status: this.status(), ticks: recent };
+    if (!admin) {
+      const view = {
+        bible: { ...bible, characters: bible.characters.map(({ secret, goal, drives, ...rest }) => rest), gameMasterStyle: undefined, bonds: undefined },
+        state: {
+          needs: state.needs,
+          stock: state.stock,
+          countdowns: state.countdowns,
+          characters: Object.fromEntries(
+            Object.entries(state.characters).map(([name, c]) => [name, { status: c.status, location: c.location, mood: c.mood, needs: c.needs, holdings: c.holdings }]),
+          ),
+        },
+        status: this.status(),
+        ticks: recent.map(publicTick),
+      };
+      return view;
+    }
+    const view = { bible, state, status: this.status(), ticks: recent.map((t) => ({ ...t, detail: parse(t.detail) })) };
     if (admin) {
       view.recentCalls = this.sql
         .exec('SELECT id, at, tick, purpose, model, ms, input_tokens, output_tokens, cost_usd, error FROM calls ORDER BY id DESC LIMIT 10')
@@ -202,16 +231,15 @@ export class World extends DurableObject {
     this.busy = true;
     let bible;
     try {
+      const minds = narrator === 'claude' ? claudeMinds({ apiKey: this.env.ANTHROPIC_API_KEY, baseURL: this.env.ANTHROPIC_BASE_URL || undefined }) : placeholderMinds();
       if (narrator === 'claude') {
         const blocked = this.claudeBlocked();
-        if (blocked) throw new Error(`Claude can't be the narrator: ${blocked}.`);
-        const { record, result } = await writeBible(this.env.ANTHROPIC_API_KEY, seed);
-        this.recordCall(record, 0);
-        if (!result) throw new Error(`Claude didn't write the bible: ${record.error}`);
-        bible = result;
-      } else {
-        bible = placeholderBible(seed);
+        if (blocked) throw new Error(`Claude can't play this world: ${blocked}.`);
       }
+      const { record, result } = await minds.writeBible(seed);
+      if (narrator === 'claude') this.recordCall(record, 0);
+      if (!result) throw new Error(`Claude didn't write the bible: ${record.error}`);
+      bible = result;
     } finally {
       this.busy = false;
     }
@@ -223,6 +251,7 @@ export class World extends DurableObject {
     this.set('seedNumber', number);
     this.set('rngState', number);
     this.set('bible', bible);
+    this.set('state', initialState(bible));
     this.set('narrator', narrator);
     this.set('tickMinutes', minutes);
     this.set('status', 'running');
@@ -275,7 +304,7 @@ export class World extends DurableObject {
     return {
       exportedAt: new Date().toISOString(),
       meta,
-      ticks: this.sql.exec('SELECT * FROM ticks ORDER BY n').toArray(),
+      ticks: this.sql.exec('SELECT * FROM ticks ORDER BY n').toArray().map((t) => ({ ...t, detail: parse(t.detail) })),
       calls,
       events: this.sql.exec('SELECT * FROM events ORDER BY id').toArray(),
     };

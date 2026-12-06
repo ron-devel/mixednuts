@@ -4,7 +4,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 ## In progress
 
-- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Step 1 is built (`worker/`, `src/sim/`): one world, ticks on an alarm, live page, admin, export, daily budget. Staging is set up: Access (Worker-level, "Cloudflare account", previews only) and all four secrets work. Claude narration is ready to try on staging. Next: a first Claude world on staging, then step 2.
+- **Simulation** (`design/simulation.md`): a world that runs on its own from a seed, watched live on the site and nudged by its owner. Steps 1 and 2 are built: characters decide on Haiku, the narrator referees on Sonnet, code keeps the books (resources, optional body needs, countdowns, drives, feelings, goals, memories). Tested against a fake Claude. Staging is set up (Access, secrets). Next: a first real Claude world on staging (the owner hasn't picked a seed yet), then step 3 (memory layers, caching).
 
 ## Decisions
 
@@ -15,6 +15,9 @@ Longer-lived state: what is in progress, and what was decided and why.
 - **Worlds through `ctx.exports`**, not an `env` binding: each staging Preview then gets its own Durable Object storage, separate from the real site's.
 - **No framework or bundler of our own yet:** Wrangler bundles the Worker; the viewer is plain HTML and JS.
 - **Claude key in a cloud session:** network secrets can't be saved for Anthropic's hosts, so it can only be an environment variable (`ANTHROPIC_API_KEY`) on the cloud environment, readable by its sessions. Use a separate key with a low workspace spend limit.
+
+- **Body needs only where survival is the point** (owner's call): the bible lists the needs a world tracks, usually none, so prompts stay short. Sleep stays in every world: it makes nights free.
+- **The placeholder minds' calls aren't recorded** in the flight recorder (they cost nothing and would only fill it); Claude's are, fake or real.
 
 ## Ideas for later
 

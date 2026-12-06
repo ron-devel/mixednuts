@@ -1,0 +1,90 @@
+// A fake Claude: a local server that speaks enough of the Messages API for the simulation, so tests and local
+// runs need no key and cost nothing, and we decide what the characters do. Point the Worker at it with
+// ANTHROPIC_BASE_URL (`npm run dev:fake` does), or start it from a test with `startFakeClaude({ respond })`.
+//
+// `respond({ kind, request, system, prompt, name })` gives the reply for one call: an object (the JSON the
+// model would write), or { refusal: true }, or { error: 500, message }. `kind` is 'bible', 'decision' or
+// 'narration'; `name` is the character, for decisions.
+import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
+
+const kindOf = (request) => {
+  const props = request.output_config?.format?.schema?.properties ?? {};
+  if ('premise' in props) return 'bible';
+  if ('intention' in props) return 'decision';
+  if ('effects' in props) return 'narration';
+  return 'unknown';
+};
+
+const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).map((b) => b.text ?? '').join(''));
+
+export async function startFakeClaude({ respond = defaultResponder, port = 0 } = {}) {
+  const calls = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const send = (status, payload) => {
+      res.writeHead(status, { 'content-type': 'application/json', 'request-id': `req_fake_${calls.length}` });
+      res.end(JSON.stringify(payload));
+    };
+    if (req.method !== 'POST' || !req.url.startsWith('/v1/messages')) return send(404, { type: 'error', error: { type: 'not_found_error', message: 'Not found' } });
+
+    const request = JSON.parse(body);
+    const system = textOf(request.system);
+    const prompt = textOf(request.messages?.at(-1)?.content);
+    const call = { kind: kindOf(request), request, system, prompt, name: system.match(/^You are ([^,]+),/)?.[1] ?? '' };
+    calls.push(call);
+    const reply = await respond(call);
+    const usage = { input_tokens: Math.ceil((system.length + prompt.length) / 4), output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const message = (content, stop_reason, extra = {}) =>
+      send(200, { id: `msg_fake_${calls.length}`, type: 'message', role: 'assistant', model: request.model, content, stop_reason, stop_sequence: null, usage, ...extra });
+
+    if (reply?.error) return send(reply.error, { type: 'error', error: { type: 'api_error', message: reply.message ?? 'Fake failure' } });
+    if (reply?.refusal) return message([], 'refusal', { stop_details: { type: 'refusal', category: 'cyber', explanation: 'Fake refusal' } });
+    const text = JSON.stringify(reply);
+    usage.output_tokens = Math.ceil(text.length / 4);
+    return message([{ type: 'text', text }], 'end_turn');
+  });
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return { url, calls, close: () => new Promise((resolve) => server.close(resolve)) };
+}
+
+/**
+ * For local runs: a world of four in a lighthouse town; characters do small, plausible things and the
+ * narrator moves them around and writes what they did. Replace it in tests to script what happens.
+ */
+export async function defaultResponder({ kind, prompt, name }) {
+  if (kind === 'bible') {
+    const { placeholderBible } = await import('../worker/placeholder.js');
+    const seed = prompt.replace(/^The seed for this world:\s*/, '');
+    return { ...placeholderBible(seed), premise: `A world from the fake Claude, grown from "${seed}".`, needs: [] };
+  }
+  if (kind === 'decision') {
+    const here = prompt.match(/Here with you: ([^.]*)\./)?.[1] ?? 'nobody else';
+    const other = here === 'nobody else' ? '' : here.split(' (')[0];
+    return other
+      ? { thought: `I wonder what ${other} knows.`, intention: `Talk with ${other}.`, say: `Morning, ${other}.`, mood: 'curious' }
+      : { thought: 'Too quiet here.', intention: 'Walk to the square.', say: '', mood: 'restless' };
+  }
+  if (kind === 'narration') {
+    const tries = [...prompt.matchAll(/^- (.+?) \(dice (\d+)\/20\) tries: (.*?)(?: Says:| Thinks:)/gm)].map((m) => ({ name: m[1], roll: +m[2], what: m[3] }));
+    const effects = tries
+      .filter((t) => /Walk to the square/.test(t.what))
+      .map((t) => ({ type: 'move', character: t.name, target: 'the square', key: '', amount: 0, text: '' }));
+    return {
+      headline: tries.length ? `${tries[0].name} and the others` : 'Quiet',
+      prose: tries.map((t) => `${t.name} tries to ${t.what.replace(/\.$/, '').toLowerCase()}${t.roll >= 15 ? ', and it goes well' : t.roll <= 5 ? ', and it goes badly' : ''}.`).join(' ') || 'Nothing happens.',
+      effects,
+      witnessed: tries.map((t) => ({ character: t.name, memory: `I tried to ${t.what.replace(/\.$/, '').toLowerCase()}.` })),
+    };
+  }
+  return { error: 400, message: `The fake Claude doesn't know this kind of request (${kind})` };
+}
+
+// Run directly: listen on a fixed port for `wrangler dev`.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const port = Number(process.env.FAKE_CLAUDE_PORT ?? 8788);
+  const fake = await startFakeClaude({ port });
+  console.log(`Fake Claude listening on ${fake.url}`);
+}

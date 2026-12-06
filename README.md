@@ -25,7 +25,7 @@ Nothing secret is in this repository. In the Cloudflare dashboard, **Workers & P
 
 | Secret | What it is | Where to find it |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | A Claude API key. Without it, worlds use the free placeholder narrator. | platform.claude.com → API keys (best in a workspace of its own with a spend limit) |
+| `ANTHROPIC_API_KEY` | A Claude API key. Without it, worlds use the free placeholder minds. | platform.claude.com → API keys (best in a workspace of its own with a spend limit) |
 | `ACCESS_TEAM_DOMAIN` | Your Zero Trust team domain, e.g. `yourteam.cloudflareaccess.com`. | Zero Trust → Settings |
 | `ACCESS_AUD` | The audience tag of the Access application in front of this address. Production and staging have different applications, so different values. | Zero Trust → Access → Applications → the application → Overview |
 | `ADMIN_EMAILS` | Emails allowed to run worlds, separated by commas. | — |

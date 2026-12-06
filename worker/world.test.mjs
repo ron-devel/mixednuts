@@ -1,11 +1,11 @@
-// Tests for the parts of a world that don't need Cloudflare: dice, clock, prompts, the placeholder narrator,
-// costs and the daily budget, and who counts as an admin.
+// Tests for the plumbing that doesn't need Cloudflare: dice, clock, costs and the daily budget, and who counts
+// as an admin. The simulation itself is tested in sim.test.mjs.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { emailsFrom, issuerOf, whoIs } from './admin.js';
 import { addSpend, costOf, overBudget } from './cost.js';
-import { bibleText, clockAt, placeholderBible, placeholderTick, tickPrompt } from './narrator.js';
 import { hashText, randomFrom } from './rng.js';
+import { clockAt } from './rules.js';
 
 test('the same seed gives the same dice, and rolls stay in range', () => {
   const a = randomFrom(hashText('lighthouse'));
@@ -34,39 +34,6 @@ test('the world clock: one hour per tick, starting at 8 in the morning on day 1'
   assert.equal(clockAt(1).label, 'Day 1, 08:00 (morning)');
   assert.equal(clockAt(17).label, 'Day 2, 00:00 (night)');
   assert.equal(clockAt(26).label, 'Day 2, 09:00 (morning)');
-});
-
-test('the placeholder narrator is free and repeatable', () => {
-  const bible = placeholderBible('A fishing village the winter the lighthouse went dark');
-  assert.equal(bible.characters.length, 4);
-  const one = placeholderTick({ bible, seedNumber: 123, tick: 5, roll: 18 });
-  const again = placeholderTick({ bible, seedNumber: 123, tick: 5, roll: 18 });
-  assert.deepEqual(one, again);
-  assert.match(one.prose, /better than anyone expected/);
-  assert.ok(one.headline.length > 0);
-});
-
-test('placeholder headlines match their stories', () => {
-  const bible = placeholderBible('island');
-  for (let tick = 1; tick <= 40; tick++) {
-    const { headline, prose } = placeholderTick({ bible, seedNumber: 9, tick, roll: 10 });
-    const expected = { 'Something picked up': /picks it up/, 'An unsigned letter': /letter/, 'Half a true story': /story/,
-      'Words in low voices': /argue/, 'Waiting at the door': /watching the door/, 'An unexpected meeting': /already there/ }[headline];
-    assert.ok(expected, `known headline: ${headline}`);
-    assert.match(prose, expected);
-  }
-});
-
-test('the narrator prompt has the bible in the fixed part and the dice in the changing part', () => {
-  const bible = placeholderBible('island');
-  const fixed = bibleText(bible);
-  assert.match(fixed, /## Characters/);
-  assert.match(fixed, /Secret:/);
-  const first = tickPrompt({ tick: 1, recent: [], roll: 7 });
-  assert.match(first, /first hour of the world/);
-  assert.match(first, /7 out of 20/);
-  const later = tickPrompt({ tick: 3, recent: [{ n: 2, headline: 'Fog', prose: 'Fog rolls in.' }], roll: 12 });
-  assert.match(later, /Day 1, 09:00.*Fog/);
 });
 
 test('costs follow the price list', () => {

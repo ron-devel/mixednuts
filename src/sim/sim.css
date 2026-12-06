@@ -121,3 +121,80 @@ body.sim {
   font-size: 0.8em;
   color: var(--faint);
 }
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+.card {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--faint) 35%, transparent);
+  border-radius: 8px;
+  font-size: 0.92em;
+}
+.card.asleep {
+  opacity: 0.7;
+}
+.card.dead {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.card h3 {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+}
+.card p {
+  margin: 0.3em 0;
+}
+.card ul {
+  padding-left: 1.1em;
+  margin: 0.3em 0;
+}
+.card summary,
+.ticks summary {
+  cursor: pointer;
+  font-size: 0.85em;
+  color: var(--faint);
+}
+.thought {
+  font-style: italic;
+}
+.need {
+  display: grid;
+  grid-template-columns: 4.5em 1fr 2em;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.8em;
+  color: var(--faint);
+}
+.need .bar {
+  height: 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--faint) 20%, transparent);
+  overflow: hidden;
+}
+.need .fill {
+  display: block;
+  height: 100%;
+  background: #4a9d6b;
+}
+.need .fill.warn {
+  background: #d4a23a;
+}
+.need .fill.bad {
+  background: #c8553d;
+}
+.ticks details {
+  font-size: 0.85em;
+}
+.ticks details ul {
+  padding-left: 1.1em;
+  margin: 0.3em 0;
+}
+.ticks h4 {
+  margin: 0.6em 0 0;
+  font-size: 0.9em;
+}
+.refused {
+  color: var(--stage);
+}

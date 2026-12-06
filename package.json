@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test \"scripts/*.test.mjs\" \"worker/*.test.mjs\"",
-    "dev": "npm run build && wrangler dev --var DEV_ADMIN_EMAIL:dev@localhost"
+    "dev": "npm run build && wrangler dev --var DEV_ADMIN_EMAIL:dev@localhost",
+    "dev:fake": "npm run build && node scripts/dev-fake.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

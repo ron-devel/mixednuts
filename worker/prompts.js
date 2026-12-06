@@ -1,0 +1,172 @@
+// What Claude is told. The bible and character sheets are the fixed parts of prompts; what changes each hour
+// (the clock, who is where, needs, memories, intentions) comes after them.
+import { ASPECTS, EFFECT_TYPES, clockAt, companions, needWord } from './rules.js';
+
+/** The ticks the narrator sees in full; older ones will be folded into chapters (step 3). */
+export const RECENT_TICKS = 10;
+
+// The world bible.
+
+export const BIBLE_SYSTEM = `You create small worlds for a simulation that runs on its own and is watched by people on a website. From a seed, write the world bible: the fixed facts the simulation relies on for as long as the world runs.
+
+Make it specific and alive, and build in pressure, so that stories happen on their own:
+- 4 to 6 places.
+- needs: which bodily needs the simulation tracks ("hunger", "energy", "health"). Leave it empty unless survival is central to this world (a siege, a shipwreck, zombies): people still eat and sleep, but the story is about something else.
+- 2 to 4 resources that matter here and are limited (food, fuel, money, medicine, favours, secrets on paper...). For each: how much the world has in common stock, whether using it relieves a tracked need ("hunger", "energy" or "health", or "none") and by how much per unit (e.g. a meal relieves 30 hunger).
+- 4 to 6 drives that matter in this world (for example ambition, faith, fear, pride, desire, loyalty, greed, curiosity).
+- 4 to 6 characters. Every character has a secret, a long-term goal that pulls against someone else's, a starting place, a few belongings, and their drives on a scale of 0 to 10.
+- A few bonds between characters (trust, affection, attraction, resentment or jealousy, from -10 to 10) with a reason: old loves, grudges, debts.
+- 0 to 2 countdowns in days, if the seed has a deadline (the ferry stops in 60 days).
+Keep each description to one or two sentences. Use the exact same names everywhere.`;
+
+export const biblePrompt = (seed) => `The seed for this world:\n\n${seed}`;
+
+/** The world bible as text. With `secrets: false`, for characters: they don't know each other's secrets. */
+export function bibleText(bible, { secrets = true } = {}) {
+  const places = bible.places.map((p) => `- ${p.name}: ${p.description}`).join('\n');
+  const resources = bible.resources
+    .map((r) => `- ${r.name} (${r.unit}): ${r.description}${r.relieves !== 'none' ? ` Using one relieves ${r.perUnit} ${r.relieves}.` : ''}`)
+    .join('\n');
+  const people = bible.characters
+    .map((c) => `- ${c.name}, ${c.role}. ${c.personality}${secrets ? ` Wants: ${c.goal} Secret: ${c.secret}` : ''}`)
+    .join('\n');
+  const needs = (bible.needs ?? []).length ? `## Bodies\nThis world tracks: ${bible.needs.join(', ')}.` : '';
+  const parts = [
+    `# ${bible.title}`,
+    bible.premise,
+    `## Setting\n${bible.setting}`,
+    `## Tone\n${bible.tone}`,
+    `## Places\n${places}`,
+    `## Resources\n${resources}`,
+    needs,
+    `## People\n${people}`,
+  ].filter(Boolean);
+  if (secrets) parts.push(`## How to run this world\n${bible.gameMasterStyle}`);
+  return parts.join('\n\n');
+}
+
+// A character deciding what to do this hour.
+
+export const characterSystem = (bible, name) => {
+  const me = bible.characters.find((c) => c.name === name);
+  return `You are ${name}, ${me.role}, a person living in a small simulated world. You are not an assistant and you don't know you are in a simulation. Each hour you decide what you try to do, from your own personality, needs, feelings, goals and secrets.
+
+Stay in character. You only know what you have seen, heard or been told; others' secrets are hidden from you. You may lie, scheme, hesitate, fall in love, hold grudges, help, or change your mind, as ${name} would. What you try may fail: the world decides the outcome.
+
+Answer with:
+- thought: your private thoughts this hour, in the first person (one to three sentences).
+- intention: what you try to do this hour, concretely (one sentence). Going somewhere, taking, giving, eating, talking, sleeping and doing nothing are all fine.
+- say: words you say out loud this hour, or "" if you say nothing.
+- mood: one word.
+
+# Who you are
+${me.personality}
+Your long-term goal: ${me.goal}
+Your secret (nobody else knows it): ${me.secret}
+
+# The world you live in
+${bibleText(bible, { secrets: false })}`;
+};
+
+function holdingsText(holdings) {
+  const items = Object.entries(holdings).filter(([, n]) => n > 0);
+  return items.length ? items.map(([r, n]) => `${n} ${r}`).join(', ') : 'nothing';
+}
+
+function feelingsText(feelings) {
+  const lines = Object.entries(feelings)
+    .map(([other, f]) => {
+      const strong = ASPECTS.filter((a) => f[a] !== 0).map((a) => `${a} ${f[a] > 0 ? '+' : ''}${f[a]}`);
+      return strong.length ? `- ${other}: ${strong.join(', ')}` : '';
+    })
+    .filter(Boolean);
+  return lines.length ? lines.join('\n') : '- No strong feelings about anyone yet.';
+}
+
+/** What one character perceives and remembers right now. */
+export function perceptionPrompt({ state, name, tick }) {
+  const c = state.characters[name];
+  const clock = clockAt(tick);
+  const here = companions(state, name);
+  const people = here.length
+    ? here.map((o) => `${o.name}${o.status === 'asleep' ? ' (asleep)' : ` (looks ${o.mood})`}`).join(', ')
+    : 'nobody else';
+  const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left. ${cd.description}`).join('\n');
+  return [
+    `# Now\nIt is ${clock.label}. You are at ${c.location}. Here with you: ${people}.`,
+    state.needs.length ? `# Your body\n${state.needs.map((n) => `${n}: ${needWord(n, c.needs[n])} (${c.needs[n]}/100)`).join(', ')}` : '',
+    `# You carry\n${holdingsText(c.holdings)}`,
+    `# What everyone knows is left in common stores\n${holdingsText(state.stock)}`,
+    countdowns ? `# Deadlines\n${countdowns}` : '',
+    `# What drives you (0 to 10)\n${Object.entries(c.drives).map(([d, v]) => `${d} ${v}`).join(', ')}`,
+    `# How you feel about others (-10 to 10)\n${feelingsText(c.feelings)}`,
+    `# Your goals\nLong-term: ${c.goals.long}\nToday: ${c.goals.today || 'not decided yet'}`,
+    `# What you remember (most recent last)\n${c.memories.length ? c.memories.map((m) => `- ${m}`).join('\n') : '- Nothing yet: this is where your story begins.'}`,
+    'What do you try to do this hour?',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+// The narrator: referee, the world itself, and director.
+
+export const NARRATOR_SYSTEM = `You are the narrator and game master of a small simulated world that runs on its own, one tick (one hour of world time) at a time. People watch it unfold on a website.
+
+Each hour, every character who is awake has privately decided what they try to do. You see all their intentions and private thoughts; the characters don't see each other's.
+
+Your jobs:
+- Referee: decide what actually happens this hour, fairly. Intentions can succeed, fail, collide or backfire. Each attempt comes with a d20 dice roll that is real and binding: 1–5 goes badly, 6–14 partly or as expected, 15–20 well. Nobody gets what they want just by wanting it.
+- The world itself: weather, animals, crowds and minor people are yours to play.
+- Director: watch the pacing. After quiet stretches a small complication is welcome; when a lot is happening, let it play out. Respect the world's rules: needs, belongings and stores are real and limited.
+
+Write:
+- headline: a few words.
+- prose: 1 to 3 short paragraphs of vivid, concrete prose in the present tense about what happens this hour. No lists, no headings. Secrets come out slowly, through action and hints.
+- effects: every change to the world this hour, so the world's books stay right. Use only these types, with the fields that apply and "" or 0 for the others:
+  - move: character goes to target (a place).
+  - give: character gives amount of key (a resource) to target (a character). A theft is a give from the victim to the thief.
+  - take: character takes amount of key from the common stores.
+  - use: character uses up amount of key they carry (eating, burning, taking medicine).
+  - world: the common stores of key change by amount (a catch of fish +6, a storm spoils food -4); text says why.
+  - countdown: the countdown named key gains amount days (a delay +2, a deadline brought forward -1); text says why.
+  - need: character's key (one of the needs this world tracks, if any) changes by amount (an injury: health -15); text says why.
+  - drive: character's key (a drive) changes by amount, at most 3; text says why.
+  - feeling: character's key (${ASPECTS.join(', ')}) towards target changes by amount, at most 3; text says why.
+  - goal: character's key ("long" or "today") becomes text.
+  - wake / sleep: character wakes up or falls asleep.
+- witnessed: for each character who saw or heard something this hour, one short line in their own words of what they now remember (what they could know, not others' hidden thoughts).
+
+Effects must match the prose. Only use names exactly as they are written in the world.`;
+
+export const narratorSystem = (bible) => `${NARRATOR_SYSTEM}\n\n${bibleText(bible)}`;
+
+/** The changing part of the narrator's prompt: the state of the world, what happened recently, and this hour's intentions. */
+export function narratorPrompt({ state, tick, recent, decisions, worldRoll, notes }) {
+  const clock = clockAt(tick);
+  const people = Object.entries(state.characters)
+    .map(([name, c]) => {
+      const needs = state.needs.map((n) => `, ${n} ${c.needs[n]}`).join('');
+      return `- ${name}: ${c.status}, at ${c.location}${needs}; carries ${holdingsText(c.holdings)}; mood ${c.mood}; today: ${c.goals.today || '—'}`;
+    })
+    .join('\n');
+  const story = recent.length
+    ? recent.map((t) => `### ${clockAt(t.n).label}: ${t.headline}\n${t.prose}`).join('\n\n')
+    : 'Nothing has happened yet: this is the first hour of the world.';
+  const minds = Object.entries(decisions).length
+    ? Object.entries(decisions)
+        .map(([name, d]) => `- ${name} (dice ${d.roll}/20) tries: ${d.intention}${d.say ? ` Says: "${d.say}"` : ''} Thinks: ${d.thought}`)
+        .join('\n')
+    : '- Nobody is awake to try anything.';
+  const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left`).join('\n');
+  return [
+    `## What happened recently\n${story}`,
+    `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${countdowns}`,
+    `## People\n${people}`,
+    notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
+    `## What each awake character tries this hour\n${minds}`,
+    `## Dice for the world itself this hour: ${worldRoll}/20`,
+    `Decide and write what happens in this hour. Effect types: ${EFFECT_TYPES.join(', ')}.`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}

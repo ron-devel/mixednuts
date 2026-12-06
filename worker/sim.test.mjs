@@ -1,0 +1,228 @@
+// The simulation: the world's rules, the placeholder minds, and whole hours played through the real Claude
+// code against the fake Claude (scripts/fake-claude.mjs), where we decide what everyone does.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { startFakeClaude } from '../scripts/fake-claude.mjs';
+import { CHARACTER_MODEL, NARRATOR_MODEL, claudeMinds } from './claude.js';
+import { placeholderBible, placeholderMinds } from './placeholder.js';
+import { bibleText, characterSystem, narratorPrompt, perceptionPrompt } from './prompts.js';
+import { randomFrom } from './rng.js';
+import { applyEffects, initialState, passHour, trackedNeeds } from './rules.js';
+import { runHour } from './sim.js';
+
+/** A tiny hand-written world: two people, one loaf between them, and no body needs unless asked for. */
+const tinyBible = (needs = []) => ({
+  title: 'Two at the lighthouse',
+  premise: 'Two keepers, one winter.',
+  setting: 'A rock in the sea.',
+  tone: 'Tense.',
+  gameMasterStyle: 'Harsh but fair.',
+  places: [{ name: 'the lamp room', description: 'Up top.' }, { name: 'the kitchen', description: 'Down below.' }],
+  needs,
+  resources: [
+    { name: 'bread', unit: 'loaf', description: 'Stale.', worldStock: 1, relieves: 'hunger', perUnit: 30 },
+    { name: 'oil', unit: 'can', description: 'For the lamp.', worldStock: 3, relieves: 'none', perUnit: 0 },
+  ],
+  drives: ['pride', 'fear'],
+  countdowns: [{ name: 'The relief boat', days: 1, description: 'Someone comes to take over.' }],
+  characters: [
+    { name: 'Ada', role: 'the head keeper', personality: 'Stern.', goal: 'Keep the light lit.', secret: 'She is going blind.', location: 'the lamp room', holdings: [{ resource: 'bread', amount: 2 }], drives: [{ name: 'pride', value: 8 }] },
+    { name: 'Tom', role: 'the new keeper', personality: 'Hungry.', goal: 'Take her job.', secret: 'He lied to get here.', location: 'the kitchen', holdings: [], drives: [] },
+  ],
+  bonds: [{ from: 'Tom', to: 'Ada', aspect: 'resentment', value: 2, why: 'She mocks him.' }],
+});
+
+test('a world starts from its bible: places, belongings, drives, bonds, stores', () => {
+  const s = initialState(tinyBible());
+  assert.deepEqual(s.needs, []);
+  assert.deepEqual(s.characters.Ada.needs, {});
+  assert.equal(s.characters.Ada.holdings.bread, 2);
+  assert.equal(s.characters.Ada.drives.pride, 8);
+  assert.equal(s.characters.Tom.drives.pride, 5, 'unlisted drives start in the middle');
+  assert.equal(s.characters.Tom.feelings.Ada.resentment, 2);
+  assert.deepEqual(s.stock, { bread: 1, oil: 3 });
+});
+
+test('body needs are tracked only when the bible asks, and bring health with them', () => {
+  assert.deepEqual(trackedNeeds(tinyBible()), []);
+  assert.deepEqual(trackedNeeds(tinyBible(['hunger'])), ['hunger', 'health']);
+  assert.deepEqual(trackedNeeds(tinyBible(['Energy', 'nonsense'])), ['energy', 'health']);
+  const bible = tinyBible();
+  const s = initialState(bible);
+  assert.doesNotMatch(perceptionPrompt({ state: s, name: 'Tom', tick: 1 }), /hunger|Your body/);
+  const { rejected } = applyEffects(s, bible, [{ type: 'need', character: 'Tom', key: 'hunger', amount: 10 }]);
+  assert.equal(rejected[0].why, 'this world does not track that need');
+});
+
+test('effects follow the rules: nobody gives what they lack, and one hour moves feelings only a little', () => {
+  const bible = tinyBible();
+  const s = initialState(bible);
+  const { applied, rejected } = applyEffects(s, bible, [
+    { type: 'give', character: 'tom', target: 'Ada', key: 'bread', amount: 1 },
+    { type: 'give', character: 'Ada', target: 'Tom', key: 'BREAD', amount: 5 },
+    { type: 'feeling', character: 'Tom', target: 'Ada', key: 'resentment', amount: 9 },
+    { type: 'move', character: 'Tom', target: 'the moon' },
+    { type: 'take', character: 'Ada', key: 'oil', amount: 10 },
+    { type: 'world', key: 'oil', amount: -50 },
+    { type: 'countdown', key: 'the relief boat', amount: 3 },
+    { type: 'fly', character: 'Tom' },
+  ]);
+  assert.deepEqual(rejected.map((r) => r.why), ['Tom has no bread', 'unknown place', 'unknown type']);
+  assert.equal(s.characters.Tom.holdings.bread, 2, 'gives at most what Ada had');
+  assert.equal(s.characters.Tom.feelings.Ada.resentment, 5, '+3 at most per hour');
+  assert.equal(s.characters.Ada.holdings.oil, 3, 'takes at most what the stores had');
+  assert.equal(s.stock.oil, 0, 'stores never go below zero');
+  assert.equal(s.countdowns[0].days, 4);
+  assert.equal(applied.length, 5);
+});
+
+test('the hour passes: hunger, starving, sleep at 23, waking at 6, countdowns at midnight, death', () => {
+  const s = initialState(tinyBible(['hunger']));
+  s.characters.Tom.needs.hunger = 99;
+  s.characters.Tom.needs.health = 4;
+  const notes = passHour(s, 16); // tick 16 is 23:00
+  assert.equal(s.characters.Ada.needs.hunger, 24);
+  assert.equal(s.characters.Ada.status, 'asleep');
+  assert.equal(s.characters.Tom.status, 'dead');
+  assert.deepEqual(notes, ['Tom has died.']);
+  const midnight = passHour(s, 17);
+  assert.equal(s.countdowns[0].days, 0);
+  assert.match(midnight[0], /The relief boat: the day has come/);
+  for (let t = 18; t <= 23; t++) passHour(s, t); // 06:00 is tick 23
+  assert.equal(s.characters.Ada.status, 'awake');
+  assert.equal(s.characters.Ada.needs.hunger, 24 + 7 * 2, 'hunger rises slower asleep');
+});
+
+test('prompts: characters see the world without others\' secrets; the narrator sees everything', () => {
+  const bible = tinyBible();
+  const s = initialState(bible);
+  const tom = characterSystem(bible, 'Tom');
+  assert.match(tom, /He lied to get here/, 'his own secret');
+  assert.doesNotMatch(tom, /going blind/, 'not hers');
+  assert.match(bibleText(bible), /going blind/);
+  const prompt = narratorPrompt({ state: s, tick: 1, recent: [], decisions: { Tom: { roll: 3, intention: 'Steal bread.', say: '', thought: 'She has two.' } }, worldRoll: 11, notes: [] });
+  assert.match(prompt, /Tom \(dice 3\/20\) tries: Steal bread\. Thinks: She has two\./);
+  assert.match(prompt, /first hour of the world/);
+});
+
+test('the placeholder minds play a whole day for free, and the same dice give the same day', async () => {
+  const bible = placeholderBible('A fishing village the winter the lighthouse went dark');
+  const play = async () => {
+    let state = initialState(bible);
+    const random = randomFrom(42);
+    const ticks = [];
+    for (let n = 1; n <= 30; n++) {
+      const hour = await runHour({ minds: placeholderMinds(), bible, state, tick: n, recent: [], random });
+      assert.equal(hour.error, undefined);
+      state = hour.state;
+      ticks.push(hour.tick);
+    }
+    return { state, ticks };
+  };
+  const one = await play();
+  assert.deepEqual(one, await play());
+  const night = one.ticks.find((t) => t.clock.startsWith('Day 2, 02:00'));
+  assert.equal(night.headline, 'The night passes');
+  assert.ok(one.ticks.some((t) => t.detail.applied.some((a) => a.type === 'use')), 'someone ate');
+  assert.ok(Object.values(one.state.characters).some((c) => c.memories.length > 0), 'people remember');
+  const loaves = (s) => s.stock.bread + Object.values(s.characters).reduce((sum, c) => sum + (c.holdings.bread ?? 0), 0);
+  assert.ok(loaves(one.state) < loaves(initialState(bible)) + 15, 'bread is used up, not conjured');
+});
+
+// Whole hours through the real Claude code, against the fake Claude.
+
+let fake;
+let script = () => ({ error: 500, message: 'no script' });
+before(async () => {
+  fake = await startFakeClaude({ respond: (call) => script(call) });
+});
+after(() => fake.close());
+
+test('Claude minds: characters think on Haiku without fallbacks; the narrator on Sonnet with them', async () => {
+  const bible = tinyBible();
+  const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
+  fake.calls.length = 0;
+  script = ({ kind }) =>
+    kind === 'decision'
+      ? { thought: 'Hm.', intention: 'Wait.', say: '', mood: 'calm' }
+      : { headline: 'Waiting', prose: 'They wait.', effects: [], witnessed: [] };
+  const hour = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(1) });
+  const byKind = Object.groupBy(fake.calls, (c) => c.kind);
+  assert.equal(byKind.decision.length, 2);
+  assert.ok(byKind.decision.every((c) => c.request.model === CHARACTER_MODEL && !c.request.fallbacks));
+  assert.equal(byKind.narration[0].request.model, NARRATOR_MODEL);
+  assert.equal(byKind.narration[0].request.fallbacks, 'default');
+  assert.equal(hour.records.length, 3);
+  assert.ok(hour.records.every((r) => r.costUsd > 0 && !r.error));
+});
+
+test('a scripted theft: Tom steals Ada\'s bread, she catches him, and both remember it', async () => {
+  const bible = tinyBible();
+  const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
+  script = ({ kind, name, prompt }) => {
+    if (kind === 'decision' && name === 'Tom') {
+      return { thought: 'She has bread and I have none.', intention: 'Sneak up and take a loaf from Ada.', say: '', mood: 'desperate' };
+    }
+    if (kind === 'decision') return { thought: 'The lamp needs oil.', intention: 'Trim the wick.', say: '', mood: 'focused' };
+    assert.match(prompt, /Tom \(dice \d+\/20\) tries: Sneak up and take a loaf/);
+    return {
+      headline: 'Caught red-handed',
+      prose: 'Tom climbs the stairs and reaches for the bread; Ada turns just in time.',
+      effects: [
+        { type: 'move', character: 'Tom', target: 'the lamp room', key: '', amount: 0, text: '' },
+        { type: 'give', character: 'Ada', target: 'Tom', key: 'bread', amount: 1, text: 'stolen' },
+        { type: 'feeling', character: 'Ada', target: 'Tom', key: 'trust', amount: -3, text: 'caught him stealing' },
+        { type: 'feeling', character: 'Ada', target: 'Tom', key: 'resentment', amount: 10, text: 'caught him stealing' },
+        { type: 'drive', character: 'Tom', target: '', key: 'fear', amount: 2, text: 'caught' },
+        { type: 'goal', character: 'Ada', target: '', key: 'today', amount: 0, text: 'Report Tom.' },
+      ],
+      witnessed: [
+        { character: 'Ada', memory: 'I caught Tom with my bread.' },
+        { character: 'Tom', memory: 'Ada saw me take the bread.' },
+      ],
+    };
+  };
+  const state = initialState(bible);
+  const hour = await runHour({ minds, bible, state, tick: 1, recent: [], random: randomFrom(7) });
+  const { Ada, Tom } = hour.state.characters;
+  assert.equal(Tom.location, 'the lamp room');
+  assert.equal(Tom.holdings.bread, 1);
+  assert.equal(Ada.holdings.bread, 1);
+  assert.deepEqual(Ada.feelings.Tom, { trust: -3, affection: 0, attraction: 0, resentment: 3, jealousy: 0 });
+  assert.equal(Tom.drives.fear, 7);
+  assert.equal(Ada.goals.today, 'Report Tom.');
+  assert.deepEqual(Ada.memories, ['Day 1, 08:00 (morning): I caught Tom with my bread.']);
+  assert.equal(Tom.mood, 'desperate');
+  assert.equal(Tom.mind.intention, 'Sneak up and take a loaf from Ada.');
+  assert.equal(hour.tick.headline, 'Caught red-handed');
+  assert.equal(hour.tick.detail.rejected.length, 0);
+  assert.equal(state.characters.Tom.holdings.bread, undefined, 'the state given in is not changed');
+});
+
+test('when a mind declines, that character just does nothing; when the narrator fails, the hour is not lost', async () => {
+  const bible = tinyBible();
+  const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
+  script = ({ kind, name }) => {
+    if (kind === 'decision') return name === 'Tom' ? { refusal: true } : { thought: '.', intention: 'Wait.', say: '', mood: 'calm' };
+    return { error: 400, message: 'bad request' };
+  };
+  const hour = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(3) });
+  assert.match(hour.error, /API error 400/);
+  assert.equal(hour.state, undefined);
+  assert.match(hour.records.find((r) => r.purpose === 'mind of Tom').error, /^Declined/);
+
+  script = ({ kind, name, prompt }) => {
+    if (kind === 'decision') return name === 'Tom' ? { refusal: true } : { thought: '.', intention: 'Wait.', say: '', mood: 'calm' };
+    assert.doesNotMatch(prompt, /Tom \(dice/, 'Tom tries nothing');
+    return { headline: 'Quiet', prose: 'Ada waits.', effects: [], witnessed: [] };
+  };
+  const retry = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(3) });
+  assert.deepEqual(Object.keys(retry.tick.detail.decisions), ['Ada']);
+});
+
+test('a bible written by Claude becomes a world', async () => {
+  script = ({ kind }) => (kind === 'bible' ? tinyBible() : { error: 400 });
+  const { record, result } = await claudeMinds({ apiKey: 'test', baseURL: fake.url }).writeBible('Two keepers');
+  assert.equal(record.purpose, 'bible');
+  assert.equal(initialState(result).characters.Ada.holdings.bread, 2);
+});
