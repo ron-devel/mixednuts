@@ -110,7 +110,14 @@ test('admin needs a valid Access login with an approved email', async () => {
     throw new Error('bad signature');
   };
   assert.equal((await whoIs(request(site, 't'), configured, failing)).why, 'login not valid');
-  assert.equal((await whoIs(request(site, 't'), {}, verifyAs('boss@example.com'))).why, 'login not configured');
+  assert.equal(
+    (await whoIs(request(site, 't'), {}, verifyAs('boss@example.com'))).why,
+    'login not configured: ACCESS_TEAM_DOMAIN, ACCESS_AUD, ADMIN_EMAILS not set',
+  );
+  assert.equal(
+    (await whoIs(request(site, 't'), { ...configured, ACCESS_AUD: '' }, verifyAs('boss@example.com'))).why,
+    'login not configured: ACCESS_AUD not set',
+  );
 });
 
 test('the development shortcut works on localhost only', async () => {

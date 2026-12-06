@@ -54,7 +54,8 @@ export async function whoIs(request, env, verify = verifiedEmail) {
   if (!token) return { admin: false, email: '', why: 'not signed in' };
   const issuer = issuerOf(env.ACCESS_TEAM_DOMAIN);
   const approved = emailsFrom(env.ADMIN_EMAILS);
-  if (!issuer || !env.ACCESS_AUD || approved.size === 0) return { admin: false, email: '', why: 'login not configured' };
+  const missing = [!issuer && 'ACCESS_TEAM_DOMAIN', !env.ACCESS_AUD && 'ACCESS_AUD', approved.size === 0 && 'ADMIN_EMAILS'].filter(Boolean);
+  if (missing.length) return { admin: false, email: '', why: `login not configured: ${missing.join(', ')} not set` };
   let email;
   try {
     email = await verify(token, issuer, env.ACCESS_AUD);
