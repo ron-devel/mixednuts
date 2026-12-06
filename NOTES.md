@@ -15,7 +15,4 @@ Longer-lived state: what is in progress, and what was decided and why.
 
 ## Ideas for later
 
-- A party game for friends on their phones, hosted by Claude (an original game).
-- Email agents on the site's domain (Cloudflare Email Routing to a Worker), limited to known senders.
-- Agents on a schedule (daily digest, watchers).
-- mixednuts grows itself: Claude builds a small "nut" (toy, puzzle, game) that goes live after approval.
+All written up in `design/ideas.md`: the daily nut (mixednuts grows itself), party games hosted by Claude, email address agents, photo tools, scheduled agents, a second brain, and a chat agent.
