@@ -40,11 +40,23 @@ Claude does the thinking: characters decide what to do, and a narrator settles w
 1. **Who acts:** characters in the middle of things act every tick. Sleeping, travelling or far-off characters act every few ticks, and an event nearby wakes them.
 2. **Characters decide (Haiku 5.5, one call each, in batches):** each one sees only their own memories and what they can perceive right now, and answers with an **intention** ("I sneak into the granary"), plus a private thought.
 3. **Rules check (our code):** simple bookkeeping: who is where, who has what, what is possible.
-4. **Narrator resolves (Sonnet 5.5, one call):** sees all intentions and the world, settles conflicts (two people reach for the same knife), decides what actually happens, and writes the tick's prose.
+4. **Narrator resolves (Sonnet 5.5, one call; see "The narrator is the game master"):** sees all intentions and the world, settles conflicts (two people reach for the same knife), decides what actually happens, and writes the tick's prose.
 5. **Memories update:** each character learns only what they witnessed.
 6. **Save and broadcast:** write to the archive, push to the viewers, set the next alarm.
 
 Intentions are private, outcomes are shared, so secrets, lies and misunderstandings happen on their own.
+
+## The narrator is the game master
+
+Like a tabletop game master (a D&D dungeon master), the narrator is more than a writer. It has three jobs:
+
+- **Referee:** decides what actually happens when intentions meet the world: who gets the knife, whether the lie is believed. Fair, not scripted: characters' choices matter.
+- **The world itself:** plays the weather, animals, crowds and minor people who have no mind of their own, and brings your interventions into the story in a way that fits.
+- **Director:** keeps an eye on pacing. When things have been quiet for a while it can add a complication (a ship on the horizon, a letter arrives). When a lot is happening it lets things play out. It also decides who is drawn into a scene and wakes sleeping characters.
+
+**Dice in code:** when chance matters, our code rolls the dice with the world's seeded random number generator and hands the result to the narrator ("the climb: 4 out of 20"). The game master can't fudge rolls, outcomes stay surprising even to it, and the same seed gives the same rolls.
+
+Its guidance lives in the world bible (tone, how dark it may get, how often to stir things up), so different worlds can have different game masters: a gentle one for a cozy village, a cruel one for a shipwreck.
 
 ## Memory: keeping the prompt small forever
 
@@ -63,6 +75,34 @@ The prompt is rebuilt every tick from layers. It never contains the full history
 - We manage memory ourselves rather than using the API's automatic compaction: the prompt stays stable for caching, the summaries become part of the site, and costs stay flat.
 
 **Prompt caching:** layers 1–2 are a fixed prefix, marked for caching. A cache entry lasts 5 minutes by default; if ticks are further apart, use the 1-hour cache.
+
+## How big a world can be
+
+Each character that acts in a tick adds about **$0.001**: ~$0.0003 for its own decision (Haiku) and ~$0.0008 of narrator reading and writing (Sonnet). The narrator itself costs ~$0.008 a tick on top.
+
+For a simulation budget of **$50 a month** (half the monthly credits), all estimates:
+
+| Tick every | Characters acting each tick |
+| --- | --- |
+| 10 minutes | ~6 |
+| 20 minutes | ~14 |
+| 1 hour | ~50 |
+
+**Ways to go bigger:**
+- **Not everyone acts every tick.** Characters on the side (asleep, travelling, at work) act every 5–10 ticks, so a world of 40 with 10 in the thick of things costs about as much as a world of 12.
+- **Tiers of characters:**
+
+  | Tier | How many | How they think | Cost |
+  | --- | --- | --- | --- |
+  | Main characters | ~10–20 | Their own Claude mind, memories and secrets | Per character |
+  | Supporting characters | Dozens | One Haiku call plays a whole group ("the fishermen", "the council") | Per group |
+  | Crowd | Hundreds or thousands | Plain rules in code or in the browser (schedules, needs, moods); the narrator only notices them when something interesting happens | Nothing |
+
+- **Scenes instead of one narrator.** Characters in different places are resolved in separate scenes: quiet scenes on Haiku, the important scene and the chapters on Sonnet, so the narrator's cost grows slowly with the cast.
+
+**Cloudflare limits:** at most 50 outside requests per tick and 6 waiting at once, so 20 characters means about 4 batches of ~10 s each, a ~40 s tick. Alarms may run 15 minutes, and the daily duration allowance still covers hundreds of such ticks.
+
+**Suggested first world:** 6–8 main characters, a village of ~50 people as a crowd, a tick every 20–30 minutes: about $20–30 a month.
 
 ## Interventions (you, as a minor god)
 
