@@ -1,5 +1,7 @@
 body.sim {
   display: block;
+  /* The home page centres its content; here that would keep the page 720px wide on phones. */
+  place-items: normal;
   line-height: 1.55;
 }
 .sim header {
@@ -252,3 +254,226 @@ body.sim {
   margin: 0 0 0.7em;
   font-family: Georgia, 'Times New Roman', serif;
 }
+
+/* The map: the world's places as rooms, everyone's portrait in the room they're in. */
+.map {
+  position: relative;
+  margin: 1em 0;
+}
+.map .rooms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+}
+.map .room {
+  min-height: 110px;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--faint) 14%, var(--bg));
+  background-size: cover;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--faint) 30%, transparent);
+  overflow: hidden;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.map .room[style*='background-image'] {
+  /* The picture stays a backdrop: darkened so names and faces read on it. */
+  box-shadow: inset 0 0 0 2000px rgb(0 0 0 / 0.45);
+  color: #fff;
+}
+.map .room-name {
+  font-size: 0.8em;
+  font-weight: 600;
+  padding: 5px 8px;
+  line-height: 1.2;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+}
+.map .room-count {
+  font-size: 0.75em;
+  padding: 5px 8px;
+  opacity: 0.7;
+}
+.map .tokens {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.map .token {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.map.glide .token {
+  transition: transform 1.6s ease-in-out;
+}
+.map .token img,
+.map .token .initials {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.map .token .initials {
+  display: grid;
+  place-items: center;
+  font-size: 0.75em;
+  font-weight: 600;
+  background: var(--faint);
+  color: var(--bg);
+}
+.map .token-name {
+  font-size: 0.68em;
+  line-height: 1.2;
+  margin-top: 2px;
+  max-width: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 3px;
+  border-radius: 3px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+}
+.map .token.asleep img,
+.map .token.asleep .initials {
+  opacity: 0.5;
+  filter: grayscale(0.7);
+}
+.map .token.asleep::after {
+  content: 'z';
+  position: absolute;
+  top: -4px;
+  right: 0;
+  font-size: 0.75em;
+  font-style: italic;
+  font-weight: 600;
+  color: var(--stage);
+}
+.map .token.gone {
+  opacity: 0.3;
+}
+.map .token:focus-visible img,
+.map .token:focus-visible .initials {
+  box-shadow: 0 0 0 3px var(--stage);
+}
+.card.picked {
+  animation: arrive 1.6s ease-out;
+}
+
+/* The web of feelings: one colour per aspect, in a fixed order (validated for colour blindness, light and dark). */
+.web {
+  --trust: #257de0;
+  --resentment: #f47230;
+  --affection: #00b894;
+  --jealousy: #f2a600;
+  --attraction: #ee7fac;
+}
+.legend {
+  --trust: #257de0;
+  --resentment: #f47230;
+  --affection: #00b894;
+  --jealousy: #f2a600;
+  --attraction: #ee7fac;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+}
+@media (prefers-color-scheme: dark) {
+  .web,
+  .legend {
+    --trust: #338ced;
+    --resentment: #e76624;
+    --affection: #00a888;
+    --jealousy: #d28e05;
+    --attraction: #e24d8b;
+  }
+}
+.legend .key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.legend .swatch {
+  width: 14px;
+  height: 4px;
+  border-radius: 2px;
+}
+.legend .key-note {
+  color: var(--faint);
+  flex-basis: 100%;
+}
+.web-svg {
+  width: 100%;
+  max-width: 560px;
+  display: block;
+  margin: 0 auto;
+}
+.web .line {
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0.85;
+  transition: opacity 0.2s;
+}
+.web .line.against {
+  stroke-dasharray: 2 6;
+}
+.web .hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+}
+.web-svg.focused .edge .line {
+  opacity: 0.08;
+}
+.web-svg.focused .edge.lit .line {
+  opacity: 1;
+}
+.web .ring {
+  fill: var(--bg);
+  stroke: color-mix(in srgb, var(--faint) 50%, transparent);
+  stroke-width: 1;
+}
+.web .blank {
+  fill: var(--faint);
+}
+.web text {
+  text-anchor: middle;
+  fill: var(--text);
+  font-size: 13px;
+}
+.web text.initials {
+  fill: var(--bg);
+  font-weight: 600;
+}
+.web .node {
+  cursor: default;
+  outline: none;
+}
+.web .node:focus-visible .ring {
+  stroke: var(--stage);
+  stroke-width: 3;
+}
+.stroke-trust { stroke: var(--trust); }
+.stroke-resentment { stroke: var(--resentment); }
+.stroke-affection { stroke: var(--affection); }
+.stroke-jealousy { stroke: var(--jealousy); }
+.stroke-attraction { stroke: var(--attraction); }
+.fill-trust, .bg-trust { fill: var(--trust); background: var(--trust); }
+.fill-resentment, .bg-resentment { fill: var(--resentment); background: var(--resentment); }
+.fill-affection, .bg-affection { fill: var(--affection); background: var(--affection); }
+.fill-jealousy, .bg-jealousy { fill: var(--jealousy); background: var(--jealousy); }
+.fill-attraction, .bg-attraction { fill: var(--attraction); background: var(--attraction); }

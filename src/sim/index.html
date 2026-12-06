@@ -18,6 +18,7 @@
       <section class="world">
         <h1 id="title">…</h1>
         <p id="premise" class="premise"></p>
+        <div id="map" class="map" aria-label="Where everyone is"></div>
         <div id="place-pictures" class="place-pictures"></div>
         <details>
           <summary>Places and people</summary>
@@ -25,6 +26,16 @@
             <div><h3>Places</h3><ul id="places"></ul></div>
             <div><h3>People</h3><ul id="people"></ul></div>
           </div>
+        </details>
+      </section>
+
+      <section id="web-section" hidden>
+        <h2>Who feels what</h2>
+        <div id="web" class="web"></div>
+        <p id="web-legend" class="legend small"></p>
+        <details>
+          <summary>As a list</summary>
+          <ul id="web-list" class="small"></ul>
         </details>
       </section>
 
@@ -86,6 +97,7 @@
     <footer class="version"></footer>
     <script src="/build.js"></script>
     <script src="/app.js"></script>
+    <script src="/sim/views.js"></script>
     <script src="/sim/sim.js"></script>
   </body>
 </html>

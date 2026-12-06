@@ -143,7 +143,8 @@ For a simulation budget of **$50 a month** (half the monthly credits), all estim
 - **Look:** a model village on a table: low-poly, angled camera, soft shadows, day and night, weather. Simple shapes or free CC0 low-poly assets (for example Kenney's). Visually interesting, not AAA.
 - **Life between ticks:** each tick gives every character a short **plan** ("walk to the well, talk to Ana, go home"). The browser plays it out over the tick's interval: walking along paths, idling, turning to talk. So the world moves all the time, even though Claude thinks only every 20 minutes or so.
 - **Life-sim touches:** speech and thought bubbles with small icons above heads, a mood marker over each character, click someone to open their mind.
-- **All in the browser,** so it costs Cloudflare nothing. If three.js turns out to be too much at first, a 2D top-down map on a canvas is the fallback.
+- **All in the browser,** so it costs Cloudflare nothing.
+- **Built first: the 2D view** (`src/sim/views.js`, plain DOM and SVG). A plan of the world's places as rooms (with their pictures as backdrops) and everyone's portrait in the room they're in, gliding to the next room when they move; click a portrait for their card. For admins, "Who feels what": the cast on a circle, an arrow for the strongest feeling each way (colour per aspect, width per strength, dashed when negative), with a legend and a plain list. Places have no coordinates yet, so rooms are a grid in the bible's order; the three.js scene will need a layout (adjacency or positions) from the bible.
 
 ## Archive, export and replay
 
@@ -241,5 +242,5 @@ The narrator's prose is most of the cost. To stay well inside the $100 monthly c
 3. **Memory layers (built):** the chronicle with the narrator's notes as the story so far, each character's life so far, prompt caching. Not yet: chapters and ages for long-running worlds.
    - Also: a rough meter of the world's Cloudflare use today (requests, duration, storage against the free plan) on the admin page.
 4. **Interventions:** the god panel.
-5. **The scene:** the three.js diorama with plans played out between ticks.
+5. **The scene:** the 2D map and the web of feelings are built; next the three.js diorama with plans played out between ticks.
 6. **Extras:** character blogs, pictures, replay, several worlds.

@@ -105,6 +105,7 @@ function renderChronicle(view) {
 
 function card(name, c, sheet, admin, portrait) {
   const div = el('div', null, `card ${c.status}`);
+  div.dataset.name = name;
   if (portrait) div.append(pictureOf(portrait, `Portrait of ${name}`, 'portrait'));
   const declined = admin && state?.status?.picturesDeclined?.[`portrait:${name}`];
   if (declined) div.append(el('div', `No portrait: ${declined}`, 'small declined'));
@@ -199,6 +200,10 @@ function render(view) {
     }),
   );
   renderPeople(view);
+  if (view.state) SimViews.map($('map'), view, showCard);
+  const feelings = view.me.admin && view.state && Object.values(view.state.characters).some((c) => c.feelings);
+  $('web-section').hidden = !feelings;
+  if (feelings) SimViews.web($('web'), $('web-list'), $('web-legend'), view);
   renderChronicle(view);
   $('ticks').replaceChildren(...view.ticks.map((t) => tickItem(t)));
   if (view.me.admin) {
@@ -211,6 +216,18 @@ function render(view) {
     renderResources(view.resources);
   }
   showStatus(view.status);
+}
+
+/** From the map: brings a person's card into view (and their mind, for admins). */
+function showCard(name) {
+  const card = [...document.querySelectorAll('#cards .card')].find((c) => c.dataset.name === name);
+  if (!card) return;
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const mind = card.querySelector('details');
+  if (mind) mind.open = true;
+  card.classList.remove('picked');
+  void card.offsetWidth;
+  card.classList.add('picked');
 }
 
 /** For admins: what this world uses of Cloudflare's free plan today, roughly. */
@@ -247,7 +264,11 @@ function connect() {
   };
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
-    if (message.type === 'tick') addTick(message.tick);
+    if (message.type === 'tick') {
+      addTick(message.tick);
+      // The map and cards follow the hour (admins reload below anyway).
+      if (!state?.me?.admin) load();
+    }
     if (message.type === 'status') showStatus(message.status);
     if (['world', 'pictures', 'chronicle'].includes(message.type)) load();
     if (message.type !== 'status' && state?.me?.admin) load();
@@ -269,7 +290,9 @@ async function poll() {
       return;
     }
     const shown = Math.max(0, ...[...document.querySelectorAll('#ticks li')].map((li) => Number(li.dataset.n)));
-    view.ticks.filter((t) => t.n > shown).reverse().forEach((t) => addTick(t));
+    const fresh = view.ticks.filter((t) => t.n > shown).reverse();
+    if (fresh.length) render(view);
+    fresh.forEach((t) => addTick(t));
     showStatus(view.status);
   } catch {
     // Try again next time.
