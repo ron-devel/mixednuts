@@ -9,6 +9,7 @@ import { RECENT_TICKS, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { MEMORIES_AFTER_DAY, clockAt, initialState } from './rules.js';
 import { MOMENTS_PER_DAY, PARALLEL_MINDS, runHour } from './sim.js';
+import { publicSnapshot, replayHour, salienceOf, snapshotOf } from './timeline.js';
 import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
 
 /** Seconds between painting rounds while pictures are waiting (instead of waiting for the next hour). */
@@ -53,6 +54,78 @@ export class World extends DurableObject {
     this.addColumn('ticks', 'detail', 'TEXT'); // step 2: what happened inside each hour
     this.addColumn('pictures', 'tick', 'INTEGER'); // moments: the hour a picture belongs to
     this.addColumn('chronicle', 'memo', 'TEXT'); // memory: the narrator's private notes on each day
+    this.addColumn('ticks', 'snapshot', 'TEXT'); // timeline: the world after each hour
+    this.addColumn('ticks', 'salience', 'REAL'); // timeline: how much the hour mattered
+  }
+
+  /**
+   * Gives hours from before the timeline existed their snapshot and salience, by replaying them from the
+   * bible's starting state, `limit` hours at a time (the replay's state is kept in between). Gives how many.
+   */
+  backfillTimeline(limit = 100) {
+    const missing = this.sql.exec('SELECT n, detail FROM ticks WHERE snapshot IS NULL OR salience IS NULL ORDER BY n LIMIT ?', limit).toArray();
+    const bible = this.get('bible');
+    if (!missing.length || !bible) return 0;
+    let replay = this.get('replay');
+    if (replay?.n !== missing[0].n - 1) replay = missing[0].n === 1 ? { n: 0, state: initialState(bible) } : null;
+    let done = 0;
+    for (const row of missing) {
+      const detail = parse(row.detail);
+      let snapshot = null;
+      if (replay && detail && row.n === replay.n + 1) {
+        replayHour(replay.state, bible, row.n, detail);
+        replay.n = row.n;
+        snapshot = json(snapshotOf(replay.state));
+      } else {
+        replay = null; // a gap (an hour without its workings): later hours get their salience, not a snapshot
+        snapshot = 'null';
+      }
+      this.sql.exec('UPDATE ticks SET snapshot = COALESCE(snapshot, ?), salience = ? WHERE n = ?', snapshot, salienceOf(detail), row.n);
+      done++;
+    }
+    // Reached the present, or the hours that kept their own snapshot: check the replay arrives where the world
+    // really was (the next hour played on it should give that hour's snapshot).
+    if (replay) {
+      const next = this.sql.exec('SELECT n, detail, snapshot FROM ticks WHERE n = ?', replay.n + 1).toArray()[0];
+      const people = (s) => json(Object.entries(s.characters).map(([k, c]) => [k, c.location, c.status, c.feelings]));
+      let real = null;
+      let replayed = null;
+      if (!next) [real, replayed] = [snapshotOf(this.get('state')), snapshotOf(replay.state)];
+      else if (next.snapshot && next.snapshot !== 'null') {
+        real = parse(next.snapshot);
+        replayed = snapshotOf(replayHour(structuredClone(replay.state), bible, next.n, parse(next.detail)));
+      }
+      if (real) {
+        this.event('timeline', people(real) === people(replayed) ? `history rebuilt up to hour ${replay.n}` : `history rebuilt up to hour ${replay.n}, but it differs from the real world there`);
+        replay = null;
+      }
+    }
+    this.set('replay', replay);
+    return done;
+  }
+
+  /** The timeline: every hour after `after`, with its salience and the world's snapshot (feelings for admins). */
+  timeline({ admin = false, after = 0 } = {}) {
+    this.count();
+    // Hours from before the timeline are rebuilt on the first look (a few hundred take milliseconds).
+    for (let i = 0; i < 10 && this.backfillTimeline(100) > 0; i++);
+    const moments = this.pictureIndex().moment;
+    return this.sql
+      .exec('SELECT n, clock, headline, salience, snapshot FROM ticks WHERE n > ? ORDER BY n', Number(after) || 0)
+      .toArray()
+      .map((t) => {
+        const snapshot = parse(t.snapshot);
+        return { n: t.n, clock: t.clock, headline: t.headline, salience: t.salience ?? 0, moment: moments[t.n] ?? null, snapshot: admin ? snapshot : publicSnapshot(snapshot) };
+      });
+  }
+
+  /** One hour as told (and its workings, for admins). */
+  hour(n, { admin = false } = {}) {
+    this.count();
+    const t = this.sql.exec('SELECT n, at, clock, roll, headline, prose, detail FROM ticks WHERE n = ?', Number(n)).toArray()[0];
+    if (!t) return null;
+    const { detail, ...rest } = t;
+    return admin ? { ...rest, detail: parse(detail) } : rest;
   }
 
   /** Counts a request to this Durable Object, for the resources meter. */
@@ -471,6 +544,7 @@ export class World extends DurableObject {
       await this.paintSome();
       await this.writeChronicle();
       await this.writeLives();
+      this.backfillTimeline();
     } catch (error) {
       this.event('error', `tick failed: ${error?.message ?? error}`);
     } finally {
@@ -525,8 +599,8 @@ export class World extends DurableObject {
 
       const tick = { ...hour.tick, at: new Date().toISOString() };
       this.sql.exec(
-        'INSERT INTO ticks (n, at, clock, roll, headline, prose, detail) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.prose, json(tick.detail),
+        'INSERT INTO ticks (n, at, clock, roll, headline, prose, detail, snapshot, salience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.prose, json(tick.detail), json(snapshotOf(hour.state)), salienceOf(tick.detail),
       );
       this.set('state', hour.state);
       const moment = tick.detail.moment;
@@ -697,6 +771,7 @@ export class World extends DurableObject {
     this.set('momentsByDay', {});
     this.set('chronicleDue', null);
     this.set('livesDue', null);
+    this.set('replay', null);
     this.set('seedError', null);
     this.set('tickMinutes', minutes);
     this.set('status', 'running');

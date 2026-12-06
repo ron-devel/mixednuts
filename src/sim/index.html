@@ -7,6 +7,9 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/sim/sim.css" />
+    <script type="importmap">
+      { "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three/addons/" } }
+    </script>
   </head>
   <body class="sim">
     <header>
@@ -18,7 +21,14 @@
       <section class="world">
         <h1 id="title">…</h1>
         <p id="premise" class="premise"></p>
+        <div class="scene-switch" role="group" aria-label="View">
+          <button type="button" data-scene="map">Map</button>
+          <button type="button" data-scene="3d">3D</button>
+        </div>
+        <div id="scene3d" class="scene3d" hidden></div>
         <div id="map" class="map" aria-label="Where everyone is"></div>
+        <div id="timeline" class="timeline" hidden></div>
+        <div id="hour-view" class="hour-view" hidden></div>
         <div id="place-pictures" class="place-pictures"></div>
         <details>
           <summary>Places and people</summary>
@@ -98,6 +108,7 @@
     <script src="/build.js"></script>
     <script src="/app.js"></script>
     <script src="/sim/views.js"></script>
+    <script src="/sim/timeline.js"></script>
     <script src="/sim/sim.js"></script>
   </body>
 </html>

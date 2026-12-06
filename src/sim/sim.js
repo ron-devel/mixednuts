@@ -200,10 +200,8 @@ function render(view) {
     }),
   );
   renderPeople(view);
-  if (view.state) SimViews.map($('map'), view, showCard);
-  const feelings = view.me.admin && view.state && Object.values(view.state.characters).some((c) => c.feelings);
-  $('web-section').hidden = !feelings;
-  if (feelings) SimViews.web($('web'), $('web-list'), $('web-legend'), view);
+  renderScene();
+  followTimeline(view);
   renderChronicle(view);
   $('ticks').replaceChildren(...view.ticks.map((t) => tickItem(t)));
   if (view.me.admin) {
@@ -217,6 +215,98 @@ function render(view) {
   }
   showStatus(view.status);
 }
+
+// The scene (2D map or 3D) and the web of feelings show the world now, or as it was at the hour chosen on the
+// timeline (from that hour's snapshot).
+const TIMELINE = ADMIN ? '/admin/api/world/timeline' : '/api/world/timeline';
+const timeline = SimTimeline.create($('timeline'), {
+  onSelect: (n) => {
+    renderScene();
+    showHour(n);
+  },
+});
+let timelineWorld = null;
+let scene3d = null;
+let sceneMode = localStorage.getItem('scene') ?? (window.innerWidth >= 700 ? '3d' : 'map');
+
+/** The view to draw: now, or the chosen hour's snapshot over it. */
+function sceneView() {
+  if (!state?.state) return null;
+  const row = timeline.rowOf(timeline.viewing);
+  if (!row?.snapshot) return state;
+  return { ...state, state: { ...state.state, ...row.snapshot } };
+}
+const hourOf = (clock) => Number(clock?.match(/(\d\d):00/)?.[1] ?? 12);
+
+function renderScene() {
+  const view = sceneView();
+  if (!view) return;
+  const clock = timeline.rowOf(timeline.viewing)?.clock ?? state.ticks?.[0]?.clock;
+  SimViews.map($('map'), view, showCard);
+  const feelings = view.me.admin && Object.values(view.state.characters).some((c) => c.feelings);
+  $('web-section').hidden = !feelings;
+  if (feelings) SimViews.web($('web'), $('web-list'), $('web-legend'), view);
+  // The snapshot is the world after that hour: the light of the hour after.
+  scene3d?.update(view, { hour: (hourOf(clock) + 1) % 24 });
+}
+
+/** Keeps the timeline up to date: all of it for a new world, then just the new hours. */
+async function followTimeline(view) {
+  if (!view.bible) return;
+  const world = `${view.status.seed}|${view.bible.title}`;
+  try {
+    if (world !== timelineWorld) {
+      timelineWorld = world;
+      timeline.set(await api(TIMELINE));
+    } else if (view.status.ticks > timeline.last) timeline.append(await api(`${TIMELINE}?after=${timeline.last}`));
+  } catch {
+    // The timeline comes with the next hour.
+  }
+  renderScene();
+}
+
+/** The chosen hour, as told (and its workings, for admins). */
+async function showHour(n) {
+  const box = $('hour-view');
+  if (n == null) {
+    box.hidden = true;
+    return;
+  }
+  try {
+    const hour = await api(`${ADMIN ? '/admin' : ''}/api/world/hours/${n}`);
+    if (timeline.viewing !== n) return;
+    const row = timeline.rowOf(n);
+    box.replaceChildren(el('div', hour.clock, 'when'), el('h3', hour.headline));
+    if (row?.moment) box.append(pictureOf(row.moment, hour.headline, 'moment'));
+    for (const paragraph of String(hour.prose).split(/\n\s*\n/)) box.append(el('p', paragraph.trim()));
+    if (hour.detail) box.append(hourDetail(hour.detail));
+    if (!row?.snapshot) box.append(el('p', 'No record of where everyone was in this hour: the scene shows now.', 'small'));
+    box.hidden = false;
+  } catch {
+    box.hidden = true;
+  }
+}
+
+async function setScene(mode) {
+  sceneMode = mode;
+  localStorage.setItem('scene', mode);
+  for (const b of document.querySelectorAll('[data-scene]')) b.setAttribute('aria-pressed', String(b.dataset.scene === mode));
+  $('map').hidden = mode !== 'map';
+  $('scene3d').hidden = mode !== '3d';
+  if (mode === '3d') {
+    if (scene3d) scene3d.resume();
+    else {
+      try {
+        const { createScene } = await import('/sim/scene3d.js');
+        scene3d = createScene($('scene3d'), { onPick: showCard });
+      } catch (error) {
+        $('scene3d').replaceChildren(el('p', `The 3D view can't start here (${error.message}).`, 'small'));
+      }
+    }
+  } else scene3d?.pause();
+  renderScene();
+}
+document.querySelectorAll('[data-scene]').forEach((b) => b.addEventListener('click', () => setScene(b.dataset.scene)));
 
 /** From the map: brings a person's card into view (and their mind, for admins). */
 function showCard(name) {
@@ -335,5 +425,6 @@ $('seed-form').addEventListener('submit', (event) => {
 
 setInterval(() => state && showStatus(state.status), 1000);
 load()
+  .then(() => setScene(sceneMode))
   .then(connect)
   .catch((error) => ($('status').textContent = `Couldn't load the world: ${error.message}`));

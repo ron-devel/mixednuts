@@ -38,6 +38,12 @@ export default {
       // Open to everyone: watching.
       if (route === 'GET /api/world/live') return world.fetch(request);
       if (route === 'GET /api/world') return reply({ ...(await world.view({ admin: false })), me: { admin: false } });
+      if (route === 'GET /api/world/timeline') return reply(await world.timeline({ after: url.searchParams.get('after') }));
+      const hourN = path.match(/^\/(admin\/)?api\/world\/hours\/(\d+)$/);
+      if (request.method === 'GET' && hourN && !hourN[1]) {
+        const hour = await world.hour(hourN[2]);
+        return hour ? reply(hour) : reply({ error: 'Not found' }, 404);
+      }
       const pictureId = path.match(/^\/api\/world\/pictures\/(\d+)$/)?.[1];
       if (request.method === 'GET' && pictureId) {
         const picture = await world.picture(pictureId);
@@ -55,6 +61,7 @@ export default {
 
       const admin = {
         'GET /admin/api/world': async () => reply({ ...(await world.view({ admin: true })), me: { admin: true, email: me.email } }),
+        'GET /admin/api/world/timeline': async () => reply(await world.timeline({ admin: true, after: url.searchParams.get('after') })),
         'GET /admin/api/world/export': async () => {
           const data = await world.exportAll();
           const name = `mixednuts-world-${data.meta.seedNumber ?? 'unknown'}-${data.exportedAt.slice(0, 19).replace(/[:T]/g, '-')}.json`;
@@ -67,6 +74,10 @@ export default {
         'POST /admin/api/world/paint': async () => reply(await world.paintNow()),
         'POST /admin/api/world/speed': async () => reply(await world.setSpeed((await bodyOf(request)).tickMinutes)),
       }[route];
+      if (hourN?.[1] && request.method === 'GET') {
+        const hour = await world.hour(hourN[2], { admin: true });
+        return hour ? reply(hour) : reply({ error: 'Not found' }, 404);
+      }
       if (!admin) return reply({ error: 'Not found' }, 404);
       return await admin();
     } catch (error) {

@@ -312,3 +312,25 @@ test('prompt caching: the world is one cached part shared by the whole cast, the
   const narrator = fake.calls.find((c) => c.kind === 'narration').request.system;
   assert.deepEqual(narrator.map((b) => b.text.slice(0, 22)), [narrator[0].text.slice(0, 22), '# The story so far\nOnc']);
 });
+
+test('the timeline: replaying what each hour changed rebuilds the world exactly, hour by hour', async () => {
+  const { replayHour, salienceOf, snapshotOf, publicSnapshot } = await import('./timeline.js');
+  const bible = placeholderBible('A fishing village the winter the lighthouse went dark');
+  let state = initialState(bible);
+  const random = randomFrom(7);
+  const hours = [];
+  for (let n = 1; n <= 40; n++) {
+    const hour = await runHour({ minds: placeholderMinds(), bible, state, tick: n, recent: [], random });
+    state = hour.state;
+    hours.push({ n, detail: hour.tick.detail, snapshot: snapshotOf(state) });
+  }
+  const replay = initialState(bible);
+  for (const h of hours) {
+    replayHour(replay, bible, h.n, structuredClone(h.detail));
+    assert.deepEqual(snapshotOf(replay), h.snapshot, `hour ${h.n}`);
+  }
+  assert.ok(hours.some((h) => Object.values(h.snapshot.characters).some((c) => Object.keys(c.feelings).length)), 'feelings are kept');
+  assert.ok(hours.every((h) => Object.values(publicSnapshot(h.snapshot).characters).every((c) => !('feelings' in c))), 'but not for the public');
+  assert.equal(salienceOf({ applied: [], notes: [] }), 0);
+  assert.ok(salienceOf({ moment: { scene: 'x' }, applied: [{ type: 'feeling', amount: -3 }, { type: 'goal', key: 'long' }] }) === 12);
+});

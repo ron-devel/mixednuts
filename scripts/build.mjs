@@ -1,7 +1,7 @@
 // Builds the site: copies src/ to dist/ and writes dist/build.js with the version and the stage.
 // Cloudflare runs this (`npm run build`) and serves dist/ (see wrangler.jsonc).
 import { execSync } from 'node:child_process';
-import { cpSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { stageOf, versionOf } from './stage.mjs';
 
 const env = (...names) => names.map((n) => process.env[n]).find((v) => v) ?? '';
@@ -27,5 +27,10 @@ const build = { number, sha, date, branch, stage, version: versionOf({ number, d
 
 rmSync('dist', { recursive: true, force: true });
 cpSync('src', 'dist', { recursive: true });
+// three.js for the world's 3D scene, served from our own site (no CDN): the core and the orbit controls.
+mkdirSync('dist/vendor/three/addons/controls', { recursive: true });
+for (const file of ['three.module.js', 'three.core.js']) cpSync(`node_modules/three/build/${file}`, `dist/vendor/three/${file}`);
+cpSync('node_modules/three/examples/jsm/controls/OrbitControls.js', 'dist/vendor/three/addons/controls/OrbitControls.js');
+cpSync('node_modules/three/LICENSE', 'dist/vendor/three/LICENSE');
 writeFileSync('dist/build.js', `window.BUILD = ${JSON.stringify(build)};\n`);
 console.log(`Built dist/: ${build.version || 'version not known'}, branch ${branch || 'not known'}, ${stage || 'real site'}`);
