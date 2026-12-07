@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startFakeVenice } from '../scripts/fake-venice.mjs';
 import { placeholderBible } from './placeholder.js';
-import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, paint as paintOne, paintMoment, pictureCost, picturePrompt, picturesWanted } from './venice.js';
+import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, HOUSE_STYLE, paint as paintOne, paintMoment, pictureCost, picturePrompt, picturesWanted } from './venice.js';
 
 const paint = Object.assign(paintOne, { moment: paintMoment });
 
@@ -15,10 +15,12 @@ test('a world wants a portrait per character and a picture per place', () => {
   assert.equal(wanted.filter((w) => w.kind === 'place').length, bible.places.length);
 });
 
-test('Venice gets the art style and looks, never secrets or minds', () => {
+test('Venice gets the house style and looks, never secrets or minds', () => {
   const c = bible.characters[0];
   const portrait = picturePrompt(bible, { kind: 'portrait', subject: c.name });
-  assert.ok(portrait.startsWith(bible.artStyle));
+  assert.ok(portrait.startsWith(HOUSE_STYLE), 'one look for every world, whatever its bible says');
+  assert.ok(!portrait.includes(bible.artStyle));
+  assert.match(portrait, /not a page of panels/);
   assert.ok(portrait.includes(c.looks));
   assert.ok(!portrait.includes(c.secret));
   assert.ok(!portrait.includes(c.goal));
@@ -81,6 +83,19 @@ test('a moment is drawn from the place and the portraits, so faces stay the same
 
   await paint.moment({ apiKey: 'k', baseURL: fake.url }, bible, { ...moment, people: [] }, [], 'hour 13');
   assert.equal(fake.calls.at(-1).path, '/api/v1/image/generate', 'nothing to draw from: a plain picture');
+});
+
+test('a moment refused with five input pictures is asked for again with three', async () => {
+  respond = (request) => (request.images?.length > 3 ? { error: 400, message: 'Too many input images' } : null);
+  const names = ['Ada', 'Tom', 'Bea', 'Sam'];
+  const png = (n) => ({ mime: 'image/png', bytes: new Uint8Array([137, 80, 78, 71, n]) });
+  const refs = [{ label: 'the place', ...png(0) }, ...names.map((n, i) => ({ label: `portrait of ${n}`, ...png(i + 1) }))];
+  const before = fake.calls.length;
+  const { record, picture } = await paint.moment({ apiKey: 'k', baseURL: fake.url }, bible, { scene: 'A crowd.', people: [], place: '' }, refs, 'hour 20');
+  assert.deepEqual(fake.calls.slice(before).map((c) => c.request.images.length), [5, 3]);
+  assert.equal(picture.kind, 'moment');
+  assert.deepEqual(record.request.references, ['the place', 'portrait of Ada', 'portrait of Tom']);
+  assert.equal(record.costUsd, pictureCost(DEFAULT_EDIT_MODEL, 3));
 });
 
 test('a refusal is final for that subject; a busy or broken Venice is tried again later', async () => {

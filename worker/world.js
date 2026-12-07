@@ -287,7 +287,10 @@ export class World extends DurableObject {
   picturesMissing() {
     const bible = this.get('bible');
     if (!bible) return [];
-    const have = new Set(this.sql.exec('SELECT kind, subject FROM pictures').toArray().map((p) => `${p.kind}:${p.subject}`));
+    // After "Repaint", only pictures painted since then count: the older ones stay shown until replaced.
+    const have = new Set(
+      this.sql.exec('SELECT kind, subject FROM pictures WHERE id > ?', Number(this.get('repaintFrom') ?? 0)).toArray().map((p) => `${p.kind}:${p.subject}`),
+    );
     const declined = this.picturesDeclined();
     return picturesWanted(bible).filter((w) => !have.has(`${w.kind}:${w.subject}`) && !declined[`${w.kind}:${w.subject}`]);
   }
@@ -963,6 +966,27 @@ export class World extends DurableObject {
       this.event('pictures', 'turned on by an admin');
     }
     const painted = await this.paintSome({ retryFailed: true });
+    this.broadcast({ type: 'status', status: this.status() });
+    return { painted, status: this.status() };
+  }
+
+  /**
+   * Paints every portrait and place again, in today's style and model (by hand, after either changed). The old
+   * pictures stay in place until their replacements arrive, and the moments already painted stay as they are.
+   * Subjects Venice declined before are not asked for again; "Paint" does that.
+   */
+  async repaint() {
+    this.count();
+    if (!this.get('pictures')) throw new Error('This world has no pictures yet; press Paint first.');
+    if (this.painting) throw new Error('Pictures are being painted; try again in a moment.');
+    const blocked = this.picturesBlocked();
+    if (blocked) throw new Error(`Not repainted: ${blocked}.`);
+    // Pressed again while a round is still going: carry on with it, not from the start.
+    if (!this.picturesMissing().length) {
+      this.set('repaintFrom', this.sql.exec('SELECT COALESCE(MAX(id), 0) AS id FROM pictures').one().id);
+      this.event('pictures', `an admin asked for every portrait and place again (${this.picturesMissing().length} pictures)`);
+    }
+    const painted = await this.paintSome();
     this.broadcast({ type: 'status', status: this.status() });
     return { painted, status: this.status() };
   }

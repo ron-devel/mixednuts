@@ -867,8 +867,8 @@ async function admin(action, body = {}) {
     $('admin-message').textContent =
       action === 'tick' && !result.tick
         ? 'No tick (see the flight recorder).'
-        : action === 'paint'
-          ? `Painted ${result.painted} picture${result.painted === 1 ? '' : 's'}${result.status.picturesMissing ? `, ${result.status.picturesMissing} to go (press again, or they come with the next hours)` : ''}.`
+        : action === 'paint' || action === 'repaint'
+          ? `Painted ${result.painted} picture${result.painted === 1 ? '' : 's'}${result.status.picturesMissing ? `, ${result.status.picturesMissing} to go (${action === 'repaint' ? 'press Paint' : 'press again'}, or they come with the next hours)` : ''}.`
           : action === 'seed' && result.seeding
             ? 'Opus is writing the world. It replaces this one when it is ready, in a few minutes.'
             : action === 'intervene' && !result.tick
@@ -885,6 +885,7 @@ async function admin(action, body = {}) {
 document.querySelectorAll('[data-action]').forEach((button) =>
   button.addEventListener('click', () => {
     const action = button.dataset.action;
+    if (action === 'repaint' && !confirm('Paint every portrait and place again, in today\'s style? About $0.06 a picture; the old ones stay until the new ones arrive.')) return;
     admin(action, action === 'speed' ? { tickMinutes: Number($('speed').value) } : {});
   }),
 );
