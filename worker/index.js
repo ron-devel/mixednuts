@@ -63,6 +63,12 @@ export default {
       const me = await whoIs(request, env);
       if (route === 'GET /admin/api/me') return reply({ admin: me.admin, email: me.email, why: me.why });
       if (!me.admin) return reply({ error: `Admins only (${me.why}).` }, 403);
+      // A world from a file: the one POST that isn't JSON. Its type is one a form on another site can't send
+      // either, and the file goes on to the world as it arrives, never held whole here.
+      if (route === 'POST /admin/api/world/import') {
+        if ((request.headers.get('content-type') ?? '') !== 'application/zip') throw new Error('Send the whole-world file as application/zip.');
+        return reply(await world.importWorld(request.body, me.email));
+      }
       if (request.method === 'POST') await bodyOf(request.clone());
 
       const admin = {
@@ -74,6 +80,10 @@ export default {
         'GET /admin/api/world/pack': async () => {
           const secrets = url.searchParams.get('view') === 'secrets';
           return download(await world.replayPack({ secrets }), `${await world.fileStem()}-replay${secrets ? '-with-secrets' : ''}-${stamp()}.zip`, 'application/zip');
+        },
+        'GET /admin/api/world/whole': async () => {
+          const recorder = url.searchParams.get('recorder') === 'yes';
+          return download(await world.wholeWorld({ recorder }), `${await world.fileStem()}-whole${recorder ? '-with-recorder' : ''}-${stamp()}.zip`, 'application/zip');
         },
         'POST /admin/api/world/seed': async () => reply(await world.start({ ...(await bodyOf(request)), by: me.email })),
         'POST /admin/api/world/pause': async () => reply(await world.pause()),

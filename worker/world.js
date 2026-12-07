@@ -17,7 +17,7 @@ const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown', 'thing'];
 /** Older hours summarised per call. */
 const SUMMARY_BATCH = 15;
 import { readPlan } from '../src/sim/plan.js';
-import { zipWriter } from '../src/sim/zip.js';
+import { unzipStream, zipWriter } from '../src/sim/zip.js';
 import { scrubEmails } from './scrub.js';
 import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
 
@@ -40,6 +40,18 @@ const json = (v) => JSON.stringify(v);
 const parse = (s) => (s == null ? null : JSON.parse(s));
 /** A tick without what happened inside it (minds and books), for everyone. */
 const publicTick = ({ detail, ...tick }) => tick;
+
+/**
+ * What a world keeps besides its tables and takes along in a whole-world file. Left behind: what belongs to the
+ * site it ran on (today's spending, the Cloudflare meter, the clock's next alarm, a seed being written).
+ */
+const CARRIED = [
+  'seed', 'seedNumber', 'rngState', 'bible', 'state', 'narrator', 'pictures', 'pictureFailures', 'momentQueue', 'momentsByDay',
+  'chronicleDue', 'livesDue', 'replay', 'mapTries', 'check', 'tickMinutes', 'createdAt', 'repaintFrom',
+];
+/** The tables of a world, and how many rows of each go in one file of a whole-world file. */
+const TABLES = { ticks: 40, calls: 20, chronicle: 100, interventions: 200, events: 500, pictures: 1 };
+const PICTURE_FILE = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg' };
 
 /** Hours the health panel looks back over. */
 const HEALTH_HOURS = 72;
@@ -654,9 +666,11 @@ export class World extends DurableObject {
   async alarm() {
     const started = Date.now();
     this.meter.alarms++;
+    this.ringing = true;
     try {
       await this.ring();
     } finally {
+      this.ringing = false;
       this.meter.alarmMs += Date.now() - started;
       this.saveMeter();
     }
@@ -1284,6 +1298,177 @@ export class World extends DurableObject {
         yield zip.end();
       })(),
     );
+  }
+
+  /**
+   * The whole world as one zip, to carry on from elsewhere (another site, a computer) or to keep as a backup:
+   * the bible, where everything stands now with everyone's memories, every hour, the chronicle, the gods'
+   * doings, the log and the pictures themselves; with `recorder`, every prompt and reply too. Hours told after
+   * the download began are not in it. Email addresses are taken out. `importWorld` reads it back.
+   */
+  wholeWorld({ recorder = false } = {}) {
+    this.count();
+    const bible = this.get('bible');
+    if (!bible || !this.get('state')) throw new Error('There is no world to save yet.');
+    const savedAt = new Date();
+    const sql = this.sql;
+    // Taken now, in one go, so the file is the world at one moment even if an hour is told while it is sent.
+    const meta = Object.fromEntries(CARRIED.map((key) => [key, this.get(key)]).filter(([, value]) => value !== null));
+    const small = Object.fromEntries(['chronicle', 'interventions', 'events'].map((t) => [t, sql.exec(`SELECT * FROM ${t} ORDER BY ${t === 'chronicle' ? 'day' : 'id'}`).toArray()]));
+    const pictures = sql.exec('SELECT id FROM pictures ORDER BY id').toArray().map((p) => p.id);
+    const last = { ticks: this.lastTick(), calls: recorder ? sql.exec('SELECT COALESCE(MAX(id), 0) AS id FROM calls').one().id : 0 };
+    const rows = {
+      ticks: sql.exec('SELECT COUNT(*) AS n FROM ticks').one().n,
+      calls: recorder ? sql.exec('SELECT COUNT(*) AS n FROM calls').one().n : 0,
+      chronicle: small.chronicle.length,
+      interventions: small.interventions.length,
+      events: small.events.length,
+    };
+    const about = { format: 'mixednuts-world', version: 1, savedAt: savedAt.toISOString(), title: bible.title, seed: meta.seed, hours: last.ticks, recorder, rows };
+    const readme = [
+      `${bible.title}: a whole mixednuts world, ${last.ticks} hours, saved ${savedAt.toISOString().slice(0, 10)}.`,
+      'It holds everything the world needs to carry on: the secrets, what everyone remembers, every hour and the pictures.',
+      recorder ? 'The flight recorder is in it too: every prompt sent to the models and every reply.' : 'The flight recorder (every prompt and reply) is left out.',
+      'To carry on from it: on a mixednuts site, as an admin, "Continue a world from a file" on the Gods and admin tab. It replaces the world running there.',
+      '',
+    ].join('\n');
+    const text = (value) => scrubEmails(json(value));
+    const zip = zipWriter(savedAt);
+    return this.streamOf(
+      (async function* () {
+        yield* await zip.add('README.txt', readme);
+        yield* await zip.add('world.json', text(about));
+        yield* await zip.add('meta.json', text(meta));
+        for (const [table, all] of Object.entries(small)) {
+          for (let at = 0; at < all.length || at === 0; at += TABLES[table]) yield* await zip.add(`${table}/${String(at + 1).padStart(6, '0')}.json`, text(all.slice(at, at + TABLES[table])));
+        }
+        for (const [table, key] of [['ticks', 'n'], ['calls', 'id']]) {
+          let after = 0;
+          for (;;) {
+            const batch = sql.exec(`SELECT * FROM ${table} WHERE ${key} > ? AND ${key} <= ? ORDER BY ${key} LIMIT ?`, after, last[table], TABLES[table]).toArray();
+            if (!batch.length) break;
+            after = batch.at(-1)[key];
+            yield* await zip.add(`${table}/${String(batch[0][key]).padStart(6, '0')}.json`, text(batch));
+          }
+        }
+        // Each picture: what it is, then the picture itself. One that has gone since (painted again) is left out.
+        for (const id of pictures) {
+          const row = sql.exec('SELECT * FROM pictures WHERE id = ?', id).toArray()[0];
+          if (!row?.bytes) continue;
+          const { bytes, ...what } = row;
+          const file = `pictures/files/${id}.${PICTURE_FILE[row.mime] ?? 'img'}`;
+          yield* await zip.add(`pictures/${String(id).padStart(6, '0')}.json`, text([{ ...what, file }]));
+          yield* await zip.add(file, new Uint8Array(bytes));
+        }
+        yield zip.end();
+      })(),
+    );
+  }
+
+  /**
+   * Carries on a world from a whole-world file (`wholeWorld`), replacing the one here. The file is read as it
+   * arrives into tables of its own, and only when all of it is there and adds up does it take the world's
+   * place, in one step: a file that is cut short, damaged or something else leaves this world as it was. The
+   * world arrives paused. Today's spending stays, so loading a file can't reset the budget; pictures get new
+   * numbers above any this site has used, because browsers keep a picture by its number for a year.
+   */
+  async importWorld(stream, by = 'an admin') {
+    this.count();
+    if (!stream) throw new Error('Send the file.');
+    if (this.get('pendingSeed')) throw new Error('A world is being written; wait for it.');
+    if (this.busy || this.painting || this.ringing) throw new Error('The world is in the middle of something (an hour, a picture); try again in a moment, or pause it first.');
+    const sql = this.sql;
+    const tables = Object.keys(TABLES);
+    const drop = () => tables.forEach((t) => sql.exec(`DROP TABLE IF EXISTS incoming_${t}`));
+    const columns = Object.fromEntries(tables.map((t) => [t, sql.exec(`PRAGMA table_info(${t})`).toArray().map((c) => c.name)]));
+    // Nothing else may touch the world while the file comes in: no hour, no picture.
+    this.busy = true;
+    this.painting = true;
+    try {
+      drop();
+      for (const t of tables) sql.exec(`CREATE TABLE incoming_${t} AS SELECT * FROM ${t} WHERE 0`);
+      const put = (table, row) => {
+        const named = columns[table].filter((c) => row[c] !== undefined);
+        const values = named.map((c) => (row[c] !== null && typeof row[c] === 'object' && !(row[c] instanceof Uint8Array) ? json(row[c]) : row[c]));
+        sql.exec(`INSERT INTO incoming_${table} (${named.join(', ')}) VALUES (${named.map(() => '?').join(', ')})`, ...values);
+      };
+      let about = null;
+      let meta = null;
+      const waiting = new Map(); // picture files still to come: their name -> the picture's row
+      const got = Object.fromEntries(tables.map((t) => [t, 0]));
+      for await (const file of unzipStream(stream)) {
+        if (file.name === 'README.txt') continue;
+        if (file.name === 'replay.json') throw new Error('This is a replay pack: it can be watched (Open a replay), but a world can\'t carry on from it. Download "The whole world" instead.');
+        if (!about) {
+          if (file.name !== 'world.json') throw new Error('This zip is not a whole-world file.');
+          about = JSON.parse(file.text());
+          if (about?.format !== 'mixednuts-world') throw new Error('This zip is not a whole-world file.');
+          if (about.version !== 1) throw new Error(`This file is of a newer kind (version ${about.version}) than this site reads.`);
+          continue;
+        }
+        if (file.name === 'meta.json') {
+          meta = JSON.parse(file.text());
+          continue;
+        }
+        const row = waiting.get(file.name);
+        if (row) {
+          waiting.delete(file.name);
+          put('pictures', { ...row, bytes: file.bytes });
+          got.pictures++;
+          continue;
+        }
+        const table = file.name.match(/^([a-z]+)\/\d+\.json$/)?.[1];
+        if (!table || !columns[table]) continue; // something a later version added: not needed here
+        const rows = JSON.parse(file.text());
+        if (!Array.isArray(rows)) throw new Error(`${file.name} is not a list of rows.`);
+        for (const r of rows) {
+          if (table === 'pictures') waiting.set(String(r.file), r);
+          else (put(table, r), got[table]++);
+        }
+      }
+      if (!about || !meta) throw new Error('This zip is not a whole-world file.');
+      if (!meta.bible?.title || !Array.isArray(meta.bible.characters) || !meta.state?.characters) throw new Error('The file has no world in it (no bible, or nowhere things stand).');
+      if (waiting.size) throw new Error(`The file is incomplete: ${waiting.size} of its pictures are missing.`);
+      for (const [t, n] of Object.entries(about.rows ?? {})) {
+        if (t in got && got[t] !== n) throw new Error(`The file is incomplete: ${got[t]} of ${n} ${t === 'ticks' ? 'hours' : t}.`);
+      }
+      const hours = sql.exec('SELECT COUNT(*) AS n, COALESCE(MAX(n), 0) AS last FROM incoming_ticks').one();
+      if (hours.last !== (about.hours ?? hours.last)) throw new Error(`The file is incomplete: it ends at hour ${hours.last}, not ${about.hours}.`);
+
+      // Pictures get numbers this site has never used.
+      let used = sql.exec('SELECT COALESCE(MAX(id), 0) AS id FROM pictures').one().id;
+      try {
+        used = Math.max(used, sql.exec("SELECT COALESCE(MAX(seq), 0) AS id FROM sqlite_sequence WHERE name = 'pictures'").one().id);
+      } catch {
+        // No counter to read: the highest number in use will do.
+      }
+      // All of it is here and adds up: it takes the world's place in one step, or not at all.
+      this.ctx.storage.transactionSync(() => {
+        if (used) sql.exec('UPDATE incoming_pictures SET id = id + ?', used);
+        for (const t of tables) {
+          sql.exec(`DELETE FROM ${t}`);
+          sql.exec(`INSERT INTO ${t} (${columns[t].join(', ')}) SELECT ${columns[t].join(', ')} FROM incoming_${t}`);
+        }
+        for (const key of CARRIED) this.set(key, meta[key] ?? null);
+        if (used && meta.repaintFrom) this.set('repaintFrom', meta.repaintFrom + used);
+        this.set('status', 'paused');
+        this.set('nextTickAt', null);
+        this.set('seedError', null);
+        this.event('loaded', `${by}: "${meta.bible.title}" at hour ${hours.last}, from a file saved ${String(about.savedAt ?? '').slice(0, 10) || 'at an unknown time'} (${got.pictures} pictures${about.recorder ? ', with its flight recorder' : ''}). It arrives paused.`);
+      });
+      drop();
+      this.busy = false;
+      this.painting = false;
+      this.schedule();
+      this.broadcast({ type: 'world' });
+      return { loaded: { title: meta.bible.title, hours: hours.last, pictures: got.pictures, recorder: !!about.recorder, savedAt: about.savedAt ?? null }, status: this.status() };
+    } catch (error) {
+      drop();
+      throw error;
+    } finally {
+      this.busy = false;
+      this.painting = false;
+    }
   }
 
   // Live watchers.

@@ -127,6 +127,12 @@
           <a href="/admin/api/world/pack?view=secrets" download title="The same, with what everyone thought and felt, the secrets and the dice">with secrets</a>
           <a href="/sim/?replay">Open a replay</a>
         </div>
+        <div class="row small">
+          The whole world, to carry on elsewhere or keep:
+          <a href="/admin/api/world/whole" download title="A zip with everything this world needs to carry on: the bible, everyone's memories, every hour, the chronicle and the pictures. Email addresses are taken out">download</a>
+          <a href="/admin/api/world/whole?recorder=yes" download title="The same, with the flight recorder: every prompt and reply. Much bigger">with the flight recorder</a>
+          <label class="file" title="Replaces the world running here with the one in a whole-world file. It arrives paused, at the hour it was saved">Continue a world from a file <input id="world-file" type="file" accept=".zip,application/zip" /></label>
+        </div>
         <p id="admin-message" class="message" role="status"></p>
         <div id="health" class="health" hidden>
           <h3>How the world is doing</h3>

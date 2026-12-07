@@ -870,9 +870,15 @@ function godForm() {
   $('god-amount').min = kind === 'thing' ? -3 : '';
   $('god-amount').max = kind === 'thing' ? 3 : '';
   $('god-thing').hidden = kind !== 'thing';
-  if (kind === 'thing' && state?.bible && !$('god-opens').children.length) {
-    $('god-opens').replaceChildren(el('option', 'nothing'), ...state.bible.places.map((p) => el('option', p.name)));
-    $('god-keeps').replaceChildren(el('option', 'nothing'), ...state.bible.resources.map((r) => el('option', r.name)));
+  if (kind === 'thing' && state?.bible) {
+    // Filled from the world as it is now (it may have been replaced), keeping what was chosen.
+    for (const [id, names] of [['god-opens', state.bible.places.map((p) => p.name)], ['god-keeps', state.bible.resources.map((r) => r.name)]]) {
+      if ($(id).dataset.names === names.join('|') && $(id).children.length) continue;
+      const chosen = $(id).value;
+      $(id).replaceChildren(el('option', 'nothing'), ...names.map((name) => el('option', name)));
+      $(id).dataset.names = names.join('|');
+      if (names.includes(chosen)) $(id).value = chosen;
+    }
   }
   $('god-text').placeholder = GOD_HELP[kind][0];
   $('god-help').textContent = GOD_HELP[kind][1];
@@ -1080,6 +1086,28 @@ $('seed-form').addEventListener('submit', (event) => {
   const seed = $('seed').value.trim() || $('seed').placeholder;
   if (!confirm(`Start a new world from "${seed}"? This one is replaced.`)) return;
   admin('seed', { seed, narrator: $('narrator').value, tickMinutes: Number($('seed-minutes').value), pictures: $('seed-pictures').checked });
+});
+
+// A world from a whole-world file takes the place of the one here.
+$('world-file')?.addEventListener('change', async (event) => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const mb = (file.size / 1e6).toFixed(file.size < 1e7 ? 1 : 0);
+  const here = state?.bible ? `"${state.bible.title}" (${state.status.ticks} hours)` : null;
+  if (file.size > 95e6) return void ($('admin-message').textContent = `That file is ${mb} MB; Cloudflare takes at most 100 MB in one go. Download it without the flight recorder.`);
+  if (!confirm(`Continue the world in ${file.name} here?${here ? ` It replaces ${here}, which can't be brought back unless you have downloaded it.` : ''}`)) return;
+  $('admin-message').textContent = `Sending ${mb} MB…`;
+  try {
+    const response = await fetch(`${API}/import`, { method: 'POST', headers: { 'content-type': 'application/zip' }, body: file });
+    const result = await response.json().catch(() => ({ error: `The site answered ${response.status}.` }));
+    if (!response.ok || result.error) throw new Error(result.error ?? `The site answered ${response.status}.`);
+    const { title, hours, pictures } = result.loaded;
+    await load().catch(() => {});
+    $('admin-message').textContent = `"${title}" is here, at hour ${hours}, with ${pictures} picture${pictures === 1 ? '' : 's'}. It is paused: press Resume to carry on.`;
+  } catch (error) {
+    $('admin-message').textContent = `Not loaded, and nothing here has changed: ${error.message}`;
+  }
 });
 
 setInterval(() => {

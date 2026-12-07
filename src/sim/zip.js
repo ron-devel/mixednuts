@@ -127,3 +127,72 @@ export function readZip(buffer) {
   }
   return files;
 }
+
+/** The most one file inside a zip may hold when read as it arrives (a batch of hours, a picture): 64 MB. */
+const MOST = 64 * 1024 * 1024;
+
+/**
+ * Reads a zip as it arrives, without holding it whole: gives each file in the order it was written, as
+ * { name, bytes, text() }, checked against its checksum. For zips as zipWriter writes them (each file's size
+ * stands before it); a zip repacked by a tool that puts the sizes after the data is refused. It ends at the
+ * zip's index, so a file cut short on the way throws instead of ending early.
+ */
+export async function* unzipStream(stream) {
+  const reader = stream.getReader();
+  const chunks = [];
+  let have = 0;
+  let over = false;
+  /** The next `n` bytes (fewer only where the stream ends). */
+  async function take(n) {
+    while (have < n && !over) {
+      const { done, value } = await reader.read();
+      if (done) over = true;
+      else if (value?.length) (chunks.push(value), (have += value.length));
+    }
+    const out = new Uint8Array(Math.min(n, have));
+    let at = 0;
+    while (at < out.length) {
+      const chunk = chunks[0];
+      const part = Math.min(chunk.length, out.length - at);
+      out.set(chunk.subarray(0, part), at);
+      at += part;
+      if (part === chunk.length) chunks.shift();
+      else chunks[0] = chunk.subarray(part);
+    }
+    have -= out.length;
+    return out;
+  }
+  let files = 0;
+  let finished = false;
+  try {
+    for (;;) {
+      const head = await take(30);
+      const v = new DataView(head.buffer);
+      const signature = head.length >= 4 ? v.getUint32(0, true) : 0;
+      if (files && (signature === 0x02014b50 || signature === 0x06054b50)) break; // the index: every file has been read
+      if (signature !== 0x04034b50) throw new Error(!files ? 'This is not a zip file' : head.length < 30 ? 'The zip file ends too early' : 'The zip file is damaged');
+      if (head.length < 30) throw new Error('The zip file ends too early');
+      const method = v.getUint16(8, true);
+      const crc = v.getUint32(14, true);
+      const packed = v.getUint32(18, true);
+      const size = v.getUint32(22, true);
+      const name = decoder.decode(await take(v.getUint16(26, true)));
+      await take(v.getUint16(28, true));
+      if (v.getUint16(6, true) & 0x08) throw new Error("This zip was packed again by another tool and can't be read as it arrives: use the file as it was downloaded");
+      if (method !== 0 && method !== 8) throw new Error(`${name} is packed in a way this can't read`);
+      if (packed > MOST || size > MOST) throw new Error(`${name} is too big`);
+      const data = await take(packed);
+      if (data.length !== packed) throw new Error('The zip file ends too early');
+      const raw = method === 8 ? await inflate(data).catch(() => null) : data;
+      if (!raw || raw.length !== size || crc32(raw) !== crc) throw new Error(`The zip file is damaged at ${name}`);
+      files++;
+      yield { name, bytes: raw, text: () => decoder.decode(raw) };
+    }
+    // The index itself isn't needed: read to the end, so the sender is heard out.
+    chunks.length = 0;
+    while (!over) over = (await reader.read()).done;
+    finished = true;
+  } finally {
+    if (!finished) await reader.cancel().catch(() => {});
+  }
+}

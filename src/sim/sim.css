@@ -108,6 +108,9 @@ body.sim {
   align-items: center;
   margin: 8px 0;
 }
+.admin .row[hidden] {
+  display: none;
+}
 .admin textarea {
   width: 100%;
   box-sizing: border-box;
