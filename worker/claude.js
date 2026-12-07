@@ -24,13 +24,49 @@ const Bible = z.object({
   places: z.array(z.object({ name: z.string(), description: z.string() })),
   map: z.string().describe('The plan of the world in text: lines of letters (A for the first place, B the second...), dots, tildes and spaces'),
   needs: z.array(z.enum(NEEDS)).describe('Bodily needs to track; empty unless survival is central'),
+  worldNeeds: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string().describe('What it is and how it feels at its worst, in one sentence'),
+        perHour: z.number().describe('How fast it grows while awake, per hour (hunger: 4)'),
+        start: z.number().describe('0 to 100'),
+        harm: z.number().describe('Health lost per hour at 100; 0 if it never kills (hunger: 2)'),
+        onlyWith: z.string().describe('A condition name if only people in that condition feel it, else ""'),
+      }),
+    )
+    .describe("Needs of this world's own that build up in a person (0 to 100, worse when high); usually none"),
+  conditions: z
+    .array(
+      z.object({
+        name: z.string().describe('As in "she is ...": bitten, wounded, a vampire, crowned'),
+        description: z.string().describe('What it means for whoever is in it, in one or two sentences'),
+        hidden: z.boolean().describe("True if others can't see it"),
+        healthPerHour: z.number().describe('Change to health each hour while it lasts; 0 for most'),
+        hours: z.number().describe('How long it lasts; 0 if it lasts until something ends it'),
+        then: z.string().describe('What follows when the hours are up: another condition name, "dead" or ""'),
+      }),
+    )
+    .describe('States a person can be in that can be gained and lost; none unless the seed needs them'),
+  meters: z
+    .array(
+      z.object({
+        name: z.string(),
+        description: z.string(),
+        start: z.number().describe('0 to 100'),
+        perDay: z.number().describe('How it drifts by itself each day, plus or minus'),
+        atFull: z.string().describe('What happens when it reaches 100, or ""'),
+        atEmpty: z.string().describe('What happens when it reaches 0, or ""'),
+      }),
+    )
+    .describe('Things about the whole world that rise and fall in plain sight (0 to 100); usually none or one'),
   resources: z.array(
     z.object({
       name: z.string(),
       unit: z.string().describe('What one unit is, e.g. "loaf", "bundle", "coin"'),
       description: z.string(),
       worldStock: z.number().describe('Units in common stores at the start'),
-      relieves: z.enum(['hunger', 'energy', 'health', 'none']),
+      relieves: z.string().describe('"hunger", "energy", "health", the exact name of one of the worldNeeds, or "none"'),
       perUnit: z.number().describe('How much of that need one unit relieves (0 if none)'),
     }),
   ),
@@ -45,6 +81,7 @@ const Bible = z.object({
       goal: z.string().describe('Long-term goal'),
       secret: z.string(),
       location: z.string().describe('One of the places, by exact name'),
+      conditions: z.array(z.string()).describe('The conditions they start in, by exact name; usually none'),
       holdings: z.array(z.object({ resource: z.string(), amount: z.number() })),
       drives: z.array(z.object({ name: z.string(), value: z.number().describe('0 to 10') })),
     }),

@@ -8,6 +8,7 @@ import { placeholderBible, placeholderMinds } from './placeholder.js';
 import { FULL_DAYS, bibleText, characterSystem, narratorPrompt, narratorSystem, perceptionPrompt, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { applyEffects, eatAlongTheWay, initialState, match, passHour, trackedNeeds } from './rules.js';
+import { publicSnapshot, snapshotOf } from './timeline.js';
 import { runHour } from './sim.js';
 import { changesOf, salienceOf, voicesOf } from './timeline.js';
 
@@ -23,6 +24,9 @@ const tinyBible = (needs = []) => ({
   artStyle: 'Ink and wash.',
   places: [{ name: 'the lamp room', description: 'Up top.' }, { name: 'the kitchen', description: 'Down below.' }],
   needs,
+  worldNeeds: [],
+  conditions: [],
+  meters: [],
   resources: [
     { name: 'bread', unit: 'loaf', description: 'Stale.', worldStock: 1, relieves: 'hunger', perUnit: 30 },
     { name: 'oil', unit: 'can', description: 'For the lamp.', worldStock: 3, relieves: 'none', perUnit: 0 },
@@ -30,8 +34,8 @@ const tinyBible = (needs = []) => ({
   drives: ['pride', 'fear'],
   countdowns: [{ name: 'The relief boat', days: 1, description: 'Someone comes to take over.' }],
   characters: [
-    { name: 'Ada', role: 'the head keeper', personality: 'Stern.', looks: 'Grey bun, oilskin.', goal: 'Keep the light lit.', secret: 'She is going blind.', location: 'the lamp room', holdings: [{ resource: 'bread', amount: 2 }], drives: [{ name: 'pride', value: 8 }] },
-    { name: 'Tom', role: 'the new keeper', personality: 'Hungry.', looks: 'Thin, young.', goal: 'Take her job.', secret: 'He lied to get here.', location: 'the kitchen', holdings: [], drives: [] },
+    { name: 'Ada', role: 'the head keeper', personality: 'Stern.', looks: 'Grey bun, oilskin.', goal: 'Keep the light lit.', secret: 'She is going blind.', location: 'the lamp room', conditions: [], holdings: [{ resource: 'bread', amount: 2 }], drives: [{ name: 'pride', value: 8 }] },
+    { name: 'Tom', role: 'the new keeper', personality: 'Hungry.', looks: 'Thin, young.', goal: 'Take her job.', secret: 'He lied to get here.', location: 'the kitchen', conditions: [], holdings: [], drives: [] },
   ],
   bonds: [{ from: 'Tom', to: 'Ada', aspect: 'resentment', value: 2, why: 'She mocks him.' }],
 });
@@ -176,6 +180,104 @@ test('feelings move in steps that show: nothing under 2, no drip hour after hour
   const prompt = narratorPrompt({ bible, state: s, tick: 12, recent: [], decisions: {}, worldRoll: 10, notes: [] });
   assert.match(prompt, /## How people feel about each other now[^\n]*\n- Ada → Tom: trust -10, resentment 2\n- Tom → Ada: resentment 2/);
   assert.match(narratorSystem(bible)[0], /changes by amount: 2 to 5, up or down/);
+});
+
+/** The lighthouse with a world of its own: Ada is a vampire and thirsts, Tom is bitten, and the mainland grows suspicious. */
+const nightBible = () => ({
+  ...tinyBible(['hunger']),
+  worldNeeds: [
+    { name: 'Blood thirst', description: 'A dry burning.', perHour: 6, start: 50, harm: 4, onlyWith: 'a vampire' },
+    { name: 'Dread', description: 'The sea at night.', perHour: 2, start: 10, harm: 0, onlyWith: '' },
+  ],
+  conditions: [
+    { name: 'a vampire', description: 'You must drink.', hidden: true, healthPerHour: 0, hours: 0, then: '' },
+    { name: 'bitten', description: 'It burns.', hidden: true, healthPerHour: 0, hours: 3, then: 'a vampire' },
+    { name: 'wounded', description: 'Bleeding.', hidden: false, healthPerHour: -3, hours: 0, then: '' },
+    { name: 'poisoned', description: 'An hour left.', hidden: false, healthPerHour: 0, hours: 1, then: 'dead' },
+  ],
+  meters: [{ name: 'Suspicion on the mainland', description: 'How sure they are.', start: 96, perDay: 5, atFull: 'A boat of men with torches sets out.', atEmpty: '' }],
+  resources: [...tinyBible().resources, { name: 'vials', unit: 'vial', description: 'Blood.', worldStock: 1, relieves: 'blood thirst', perUnit: 50 }],
+  characters: tinyBible().characters.map((c) => ({ ...c, conditions: c.name === 'Ada' ? ['A Vampire'] : ['bitten'] })),
+});
+
+test('a world of its own: needs, conditions and meters from the bible, with hidden things kept from the public', () => {
+  const bible = nightBible();
+  const s = initialState(bible);
+  assert.deepEqual(s.needs, ['hunger', 'Blood thirst', 'Dread', 'health']);
+  assert.deepEqual(s.characters.Ada.needs, { hunger: 20, 'Blood thirst': 50, Dread: 10, health: 100 }, 'the thirst is hers alone');
+  assert.deepEqual(s.characters.Tom.needs, { hunger: 20, Dread: 10, health: 100 });
+  assert.deepEqual(Object.keys(s.characters.Tom.conditions), ['bitten']);
+  assert.deepEqual(s.meters, [{ name: 'Suspicion on the mainland', value: 96 }]);
+
+  // What each one is told; the narrator sees it all.
+  const ada = perceptionPrompt({ bible, state: s, name: 'Ada', tick: 1 });
+  assert.match(ada, /# Your body\nhunger: peckish \(20\/100\), Blood thirst: growing \(50\/100\), Dread: quiet \(10\/100\), health: healthy \(100\/100\)/);
+  assert.match(ada, /# You are\n- a vampire \(nobody can see it\): You must drink\./);
+  assert.match(ada, /# How things stand\n- Suspicion on the mainland: 96\/100/);
+  assert.doesNotMatch(perceptionPrompt({ bible, state: s, name: 'Tom', tick: 1 }), /Blood thirst: |a vampire \(nobody/);
+  assert.match(bibleText(bible, { secrets: false }), /## Conditions a person can be in\n- a vampire \(can't be seen by others\): You must drink\./);
+  assert.doesNotMatch(bibleText(bible, { secrets: false }), /At the start/);
+  assert.match(bibleText(bible), /At the start: Ada is A Vampire; Tom is bitten\./);
+  const told = narratorPrompt({ bible, state: s, tick: 1, recent: [], decisions: {}, worldRoll: 10, notes: [], unseen: ['Tom is no longer bitten: now a vampire.'] });
+  assert.match(told, /- Ada: awake, a vampire \(hidden\), at the lamp room, hunger 20, Blood thirst 50, Dread 10, health 100;/);
+  assert.match(told, /- Tom: awake, bitten \(hidden\) \(3 hours left, then a vampire\), at the kitchen, hunger 20, Dread 10, health 100;/);
+  assert.match(told, /- Suspicion on the mainland: 96\/100/);
+  assert.match(told, /seen by nobody[^\n]*\n- Tom is no longer bitten: now a vampire\./);
+
+  // The narrator's effects: a wound that shows, a thirst slaked, a meter moved; and what the rules refuse.
+  const { applied, rejected } = applyEffects(s, bible, [
+    { type: 'condition', character: 'Tom', key: 'Wounded', amount: 1, text: 'the stairs' },
+    { type: 'condition', character: 'Tom', key: 'wounded', amount: 0, text: 'again' },
+    { type: 'condition', character: 'Ada', key: 'crowned', amount: 1 },
+    { type: 'condition', character: 'Ada', key: 'wounded', amount: -1 },
+    { type: 'need', character: 'Ada', key: 'blood thirst', amount: -20, text: 'a gull' },
+    { type: 'need', character: 'Tom', key: 'Blood thirst', amount: -20 },
+    { type: 'meter', key: 'suspicion on the mainland', amount: 99, text: 'a body washes up' },
+    { type: 'meter', key: 'the weather', amount: 5 },
+  ], { tick: 1 });
+  assert.deepEqual(rejected.map((r) => r.why), ['Tom is already wounded', 'unknown condition', 'Ada is not wounded', 'Tom does not feel Blood thirst', 'unknown meter']);
+  assert.deepEqual(applied.map((a) => [a.type, a.key, a.amount]), [['condition', 'wounded', 1], ['need', 'Blood thirst', -20], ['meter', 'Suspicion on the mainland', 4]]);
+  assert.deepEqual(changesOf({ applied }).map((c) => c.text), ['Tom is now wounded', 'Ada: Blood thirst -20', 'Suspicion on the mainland +4 (a body washes up)']);
+  assert.ok(salienceOf({ applied }) >= 4);
+
+  // Hours pass: the thirst grows faster than hunger, the wound bleeds, the bite turns, the meter says its end once.
+  const first = passHour(s, 2, bible);
+  assert.equal(s.characters.Ada.needs['Blood thirst'], 36);
+  assert.equal(s.characters.Tom.needs.health, 97, 'the wound costs 3 an hour');
+  assert.deepEqual(first, ['Suspicion on the mainland has reached 100: A boat of men with torches sets out.']);
+  assert.deepEqual(passHour(s, 3, bible), [], 'said once');
+  assert.deepEqual(passHour(s, 4, bible), [], 'the bite turning is seen by nobody');
+  assert.deepEqual(s.unseen, ['Tom is no longer bitten: now a vampire. You must drink.']);
+  assert.deepEqual(Object.keys(s.characters.Tom.conditions), ['wounded', 'a vampire']);
+  assert.equal(s.characters.Tom.needs['Blood thirst'], 50, 'and with it comes the thirst');
+  assert.match(narratorPrompt({ bible, state: s, tick: 4, recent: [], decisions: {}, worldRoll: 10, notes: [] }), /## In danger\n- Tom is wounded \(health -3 an hour\)\./);
+
+  // Hidden things: admins see them marked, the public not at all.
+  const snap = snapshotOf(s, bible);
+  assert.deepEqual(snap.characters.Tom.conditions, [{ name: 'wounded' }, { name: 'a vampire', hidden: true }]);
+  assert.deepEqual(publicSnapshot(snap).characters.Tom.conditions, [{ name: 'wounded' }]);
+  assert.equal(publicSnapshot(snap).characters.Ada.conditions, undefined);
+  assert.deepEqual(snap.meters, [{ name: 'Suspicion on the mainland', value: 100 }]);
+  const bite = applyEffects(s, bible, [{ type: 'condition', character: 'Tom', key: 'a vampire', amount: -1, text: 'the cure' }], { tick: 5 }).applied;
+  assert.deepEqual(changesOf({ applied: bite, unseen: ['x'] }), [], 'a hidden change is not shown');
+  assert.deepEqual(changesOf({ applied: bite, unseen: ['x'] }, { admin: true }).map((c) => c.text), ['Tom is no longer a vampire (the cure)', '(hidden) x']);
+  assert.equal('Blood thirst' in s.characters.Tom.needs, false, 'cured, the thirst goes');
+
+  // The thirst kills like hunger does, and is relieved from the stores like hunger is; a condition can end in death.
+  s.characters.Ada.needs['Blood thirst'] = 85;
+  assert.deepEqual(eatAlongTheWay(s, bible, []).map((a) => [a.type, a.character, a.key]), [['take', 'Ada', 'vials'], ['use', 'Ada', 'vials']]);
+  assert.equal(s.characters.Ada.needs['Blood thirst'], 35);
+  s.characters.Ada.needs['Blood thirst'] = 100;
+  s.characters.Ada.needs.health = 3;
+  assert.match(narratorPrompt({ bible, state: s, tick: 5, recent: [], decisions: {}, worldRoll: 10, notes: [] }), /- Ada suffers from Blood thirst \(100\) and carries no vials, is gravely ill \(health 3\)\./);
+  applyEffects(s, bible, [{ type: 'condition', character: 'Tom', key: 'poisoned', amount: 1 }], { tick: 5 });
+  assert.deepEqual(passHour(s, 6, bible), ['Ada has died of blood thirst, at the lamp room.', 'Tom has died of poisoned, at the kitchen.']);
+
+  // A world without any of it is as before.
+  const plain = initialState(tinyBible(['hunger']));
+  assert.deepEqual(plain.meters, []);
+  assert.deepEqual(plain.characters.Ada.conditions, {});
+  assert.equal(snapshotOf(plain, tinyBible(['hunger'])).meters, undefined);
 });
 
 test('the narrator is told who is in danger, what people lack, and when the story stands still', () => {

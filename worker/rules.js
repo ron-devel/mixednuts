@@ -19,20 +19,79 @@ export function clockAt(tick) {
 export const NEEDS = ['hunger', 'energy', 'health'];
 const START = { hunger: 20, energy: 80, health: 100 };
 
-/** The needs a world tracks, from its bible. */
+/** From this level on a need that harms costs health (half its harm; all of it at 100), so nobody waits to be told. */
+export const FAMISHED = 80;
+/** From this level on, someone who carries what relieves a harmful need uses it without being told. */
+export const HUNGRY = 70;
+
+/**
+ * Every need a world tracks, by name: the three the rules know, when the bible lists them, and the needs of the
+ * world's own (bible.worldNeeds: blood thirst, cold, dread, a spy's heat...). A need of the world's own builds
+ * up like hunger, 0 to 100 and worse when high: { perHour (awake; half asleep), start, harm (health an hour at
+ * 100, half from FAMISHED), onlyWith (a condition: only those who have it feel the need) }.
+ * Tracking energy, or anything that harms, brings health with it.
+ */
+export function needDefs(bible) {
+  const listed = NEEDS.filter((n) => (bible?.needs ?? []).some((x) => same(x, n)));
+  const defs = {};
+  if (listed.includes('hunger')) defs.hunger = { name: 'hunger', perHour: 4, asleep: 2, start: START.hunger, harm: 2, onlyWith: '', description: '' };
+  for (const w of bible?.worldNeeds ?? []) {
+    const name = String(w?.name ?? '').trim();
+    if (!name || defs[name] || NEEDS.some((n) => same(n, name))) continue;
+    const perHour = clamp(num(w.perHour), 0, 50);
+    const onlyWith = match((bible.conditions ?? []).map((c) => c.name), w.onlyWith);
+    defs[name] = { name, perHour, asleep: perHour / 2, start: clamp(Math.round(num(w.start)), 0, 100), harm: clamp(num(w.harm), 0, 25), onlyWith, description: String(w.description ?? '') };
+  }
+  if (listed.includes('energy')) defs.energy = { name: 'energy', start: START.energy, harm: 1, onlyWith: '', description: '' };
+  const hurts = Object.values(defs).some((d) => d.harm > 0) || (bible?.conditions ?? []).some((c) => num(c.healthPerHour) || same(c.then, 'dead'));
+  if (listed.includes('health') || hurts) defs.health = { name: 'health', start: START.health, harm: 0, onlyWith: '', description: '' };
+  return defs;
+}
+
+/** The names of the needs a world tracks, from its bible: those the rules know first, health last. */
 export function trackedNeeds(bible) {
-  const listed = NEEDS.filter((n) => (bible.needs ?? []).some((x) => same(x, n)));
-  if (listed.length && !listed.includes('health')) listed.push('health');
-  return NEEDS.filter((n) => listed.includes(n));
+  const names = Object.keys(needDefs(bible));
+  return [...names.filter((n) => n !== 'health'), ...names.filter((n) => n === 'health')];
+}
+/** Needs that are worse when high (hunger and the world's own); energy and health are worse when low. */
+export const worseWhenHigh = (need) => need !== 'energy' && need !== 'health';
+
+/** The kinds of condition a world has (bible.conditions), by name. */
+export function conditionDefs(bible) {
+  const defs = {};
+  for (const c of bible?.conditions ?? []) {
+    const name = String(c?.name ?? '').trim();
+    if (!name || defs[name]) continue;
+    defs[name] = { name, description: String(c.description ?? ''), hidden: !!c.hidden, healthPerHour: clamp(num(c.healthPerHour), -25, 25), hours: Math.max(0, Math.round(num(c.hours))), then: String(c.then ?? '').trim() };
+  }
+  return defs;
+}
+
+/** Gives someone a condition (and the needs that come with it). False if the world has no such condition or they have it. */
+export function gainCondition(state, bible, who, condition, tick = 0) {
+  const def = conditionDefs(bible)[condition];
+  const c = state.characters[who];
+  if (!def || !c || c.conditions?.[condition]) return false;
+  c.conditions = { ...(c.conditions ?? {}), [condition]: { since: tick, left: def.hours || null } };
+  for (const d of Object.values(needDefs(bible))) if (d.onlyWith === condition && !(d.name in c.needs)) c.needs[d.name] = d.start;
+  return true;
+}
+/** Takes a condition away (and the needs only it brings). */
+export function loseCondition(state, bible, who, condition) {
+  const c = state.characters[who];
+  if (!c?.conditions?.[condition]) return false;
+  delete c.conditions[condition];
+  for (const d of Object.values(needDefs(bible))) if (d.onlyWith === condition) delete c.needs[d.name];
+  return true;
 }
 /** Feelings one character has towards another, −10 to 10. */
 export const ASPECTS = ['trust', 'affection', 'attraction', 'resentment', 'jealousy'];
-export const EFFECT_TYPES = ['move', 'give', 'take', 'use', 'world', 'countdown', 'need', 'drive', 'feeling', 'goal', 'wake', 'sleep'];
+export const EFFECT_TYPES = ['move', 'give', 'take', 'use', 'world', 'countdown', 'meter', 'need', 'condition', 'drive', 'feeling', 'goal', 'wake', 'sleep'];
 /** Effects about the world rather than one character. */
-const WORLD_EFFECTS = ['world', 'countdown'];
+const WORLD_EFFECTS = ['world', 'countdown', 'meter'];
 
 /** How far one effect may push a soft number in one hour (a feeling by half its scale at most: a betrayal found out). */
-export const MAX_STEP = { drive: 3, feeling: 5, need: 25 };
+export const MAX_STEP = { drive: 3, feeling: 5, need: 25, meter: 30 };
 /** The smallest change of feeling that is kept: a passing impression isn't one. Smaller ones are raised to it. */
 export const MIN_FEELING = 2;
 /** Hours a feeling towards someone rests after it moved: it moves the same way again sooner only by a real blow. */
@@ -84,7 +143,9 @@ export function initialState(bible) {
   const places = bible.places.map((p) => p.name);
   const resources = bible.resources.map((r) => r.name);
   const drives = bible.drives;
+  const defs = needDefs(bible);
   const needs = trackedNeeds(bible);
+  const kinds = Object.keys(conditionDefs(bible));
   const characters = {};
   for (const c of bible.characters) {
     const holdings = {};
@@ -101,7 +162,8 @@ export function initialState(bible) {
     characters[c.name] = {
       status: 'awake',
       location: match(places, c.location) || places[0],
-      needs: Object.fromEntries(needs.map((n) => [n, START[n]])),
+      needs: Object.fromEntries(needs.filter((n) => !defs[n].onlyWith).map((n) => [n, defs[n].start])),
+      conditions: {},
       holdings,
       drives: ownDrives,
       feelings: {},
@@ -111,16 +173,18 @@ export function initialState(bible) {
       life: '',
     };
   }
+  const state = { needs, characters, stock: {}, countdowns: [], meters: [], notes: [] };
+  for (const c of bible.characters) for (const k of c.conditions ?? []) gainCondition(state, bible, c.name, match(kinds, k), 0);
   for (const b of bible.bonds ?? []) {
     const from = match(Object.keys(characters), b.from);
     const to = match(Object.keys(characters), b.to);
     const aspect = match(ASPECTS, b.aspect);
     if (from && to && from !== to && aspect) feelingsOf(characters[from], to)[aspect] = clamp(Math.round(num(b.value)), -10, 10);
   }
-  const stock = {};
-  for (const r of bible.resources) stock[r.name] = Math.max(0, num(r.worldStock));
-  const countdowns = (bible.countdowns ?? []).map((c) => ({ name: c.name, days: Math.max(0, Math.round(num(c.days))), description: c.description ?? '' }));
-  return { needs, characters, stock, countdowns, notes: [] };
+  for (const r of bible.resources) state.stock[r.name] = Math.max(0, num(r.worldStock));
+  state.countdowns = (bible.countdowns ?? []).map((c) => ({ name: c.name, days: Math.max(0, Math.round(num(c.days))), description: c.description ?? '' }));
+  state.meters = (bible.meters ?? []).filter((m) => String(m?.name ?? '').trim()).map((m) => ({ name: String(m.name).trim(), value: clamp(Math.round(num(m.start)), 0, 100) }));
+  return state;
 }
 
 function feelingsOf(character, other) {
@@ -141,7 +205,8 @@ export const companions = (state, name) =>
 export function needWord(need, value) {
   if (need === 'hunger') return value >= 90 ? 'starving' : value >= 70 ? 'very hungry' : value >= 45 ? 'hungry' : value >= 20 ? 'peckish' : 'fed';
   if (need === 'energy') return value <= 10 ? 'exhausted' : value <= 30 ? 'tired' : value <= 60 ? 'all right' : 'rested';
-  return value <= 20 ? 'gravely ill' : value <= 50 ? 'unwell' : value <= 80 ? 'a bit worn' : 'healthy';
+  if (need === 'health') return value <= 20 ? 'gravely ill' : value <= 50 ? 'unwell' : value <= 80 ? 'a bit worn' : 'healthy';
+  return value >= 90 ? 'unbearable' : value >= 70 ? 'strong' : value >= 45 ? 'growing' : value >= 20 ? 'faint' : 'quiet';
 }
 
 /**
@@ -230,9 +295,9 @@ export function applyEffects(state, bible, effects, { tick } = {}) {
         }
         c.holdings[r.name] -= n;
         const need = match(state.needs, r.relieves);
-        if (need) {
+        if (need && need in c.needs) {
           const relief = n * num(r.perUnit);
-          c.needs[need] = clamp(c.needs[need] + (need === 'hunger' ? -relief : relief), 0, 100);
+          c.needs[need] = clamp(c.needs[need] + (worseWhenHigh(need) ? -relief : relief), 0, 100);
         }
         applied.push({ type, character: who, key: r.name, amount: n });
       }
@@ -252,9 +317,29 @@ export function applyEffects(state, bible, effects, { tick } = {}) {
         cd.days = clamp(Math.round(before + amount), 0, 365);
         applied.push({ type, key: cd.name, amount: cd.days - before, text: effect.text ?? '' });
       }
+    } else if (type === 'meter') {
+      const m = (state.meters ?? []).find((x) => x.name === match((state.meters ?? []).map((y) => y.name), effect.key));
+      if (!m) reject(effect, 'unknown meter');
+      else {
+        const before = m.value;
+        m.value = clamp(Math.round(before + clamp(amount, -MAX_STEP.meter, MAX_STEP.meter)), 0, 100);
+        applied.push({ type, key: m.name, amount: m.value - before, text: effect.text ?? '' });
+      }
+    } else if (type === 'condition') {
+      const def = conditionDefs(bible)[match((bible.conditions ?? []).map((x) => x.name), effect.key)];
+      const has = !!c.conditions?.[def?.name];
+      if (!def) reject(effect, 'unknown condition');
+      else if (amount < 0 && !has) reject(effect, `${who} is not ${def.name}`);
+      else if (amount >= 0 && has) reject(effect, `${who} is already ${def.name}`);
+      else {
+        if (amount < 0) loseCondition(state, bible, who, def.name);
+        else gainCondition(state, bible, who, def.name, live ? tick : 0);
+        applied.push({ type, character: who, key: def.name, amount: amount < 0 ? -1 : 1, text: effect.text ?? '', ...(def.hidden ? { hidden: true } : {}) });
+      }
     } else if (type === 'need') {
       const need = match(state.needs, effect.key);
       if (!need) reject(effect, match(NEEDS, effect.key) ? 'this world does not track that need' : 'unknown need');
+      else if (!(need in c.needs)) reject(effect, `${who} does not feel ${need}`);
       else {
         const step = clamp(amount, -MAX_STEP.need, MAX_STEP.need);
         c.needs[need] = clamp(c.needs[need] + step, 0, 100);
@@ -307,41 +392,48 @@ export function applyEffects(state, bible, effects, { tick } = {}) {
   return { applied, rejected };
 }
 
-/** The resources that still hunger, in a world that tracks it. */
-export function foodsOf(state, bible) {
-  if (!state.needs.includes('hunger')) return [];
-  return bible.resources.filter((r) => match(['hunger'], r.relieves) && num(r.perUnit) > 0).map((r) => r.name);
+/** The resources that relieve a need, in a world that tracks it. */
+export function reliefsOf(state, bible, need) {
+  if (!state.needs.includes(need)) return [];
+  return bible.resources.filter((r) => match([need], r.relieves) && num(r.perUnit) > 0).map((r) => r.name);
 }
+/** The resources that still hunger, in a world that tracks it. */
+export const foodsOf = (state, bible) => reliefsOf(state, bible, 'hunger');
 /** The world's food, when it has exactly one kind (so "eats" needs no name), or ''. */
 function onlyFood(state, bible) {
   const foods = foodsOf(state, bible);
   return foods.length === 1 ? foods[0] : '';
 }
-
-/** From this hunger on, someone who carries food eats it without being told. */
-export const HUNGRY = 70;
-/** From this hunger on it costs health, so nobody waits to be told: they eat, from the common stores if they carry nothing, asleep or not. */
-export const FAMISHED = 80;
+/** The needs that cost health when they go unmet (hunger, and those of the world's own that harm), with what relieves each. */
+export function harmfulNeeds(state, bible) {
+  return Object.values(needDefs(bible))
+    .filter((d) => d.harm > 0 && worseWhenHigh(d.name) && state.needs.includes(d.name))
+    .map((d) => ({ ...d, reliefs: reliefsOf(state, bible, d.name) }));
+}
 
 /**
- * People eat along the way, whatever else they're doing: anyone awake and very hungry who carries food and
- * didn't eat this hour eats one. And nobody starves beside food: whoever is famished eats one, from what they
- * carry or else from the common stores (a sleeper wakes for it). Real hunger begins when the stores are empty.
+ * People see to themselves along the way, whatever else they're doing: anyone awake whose hunger (or another
+ * need that harms) is strong, who carries what relieves it and didn't use it this hour, uses one. And nobody
+ * wastes away beside the cure: from FAMISHED on they take one from the common stores if they carry none, asleep
+ * or not. Real want begins when the stores are empty.
  */
 export function eatAlongTheWay(state, bible, appliedThisHour = []) {
-  const foods = foodsOf(state, bible);
-  if (!foods.length) return [];
-  const ate = new Set(appliedThisHour.filter((a) => a.type === 'use' && foods.includes(a.key)).map((a) => a.character));
   const meals = [];
-  for (const [name, c] of Object.entries(state.characters)) {
-    if (c.status === 'dead' || ate.has(name) || c.needs.hunger < HUNGRY) continue;
-    const famished = c.needs.hunger >= FAMISHED;
-    if (c.status !== 'awake' && !famished) continue;
-    const food = foods.find((f) => (c.holdings[f] ?? 0) > 0) ?? (famished ? foods.find((f) => (state.stock[f] ?? 0) > 0) : undefined);
-    if (food) meals.push({ type: 'use', character: name, key: food, amount: 1, text: 'eats along the way' });
+  for (const need of harmfulNeeds(state, bible)) {
+    if (!need.reliefs.length) continue;
+    const done = new Set(appliedThisHour.filter((a) => a.type === 'use' && need.reliefs.includes(a.key)).map((a) => a.character));
+    for (const [name, c] of Object.entries(state.characters)) {
+      if (c.status === 'dead' || done.has(name) || !(c.needs[need.name] >= HUNGRY)) continue;
+      const famished = c.needs[need.name] >= FAMISHED;
+      if (c.status !== 'awake' && !famished) continue;
+      const relief = need.reliefs.find((f) => (c.holdings[f] ?? 0) > 0) ?? (famished ? need.reliefs.find((f) => (state.stock[f] ?? 0) > 0) : undefined);
+      if (relief) meals.push({ type: 'use', character: name, key: relief, amount: 1, text: ALONG });
+    }
   }
-  return applyEffects(state, bible, meals).applied.map((a) => (a.type === 'use' ? { ...a, text: 'eats along the way' } : a));
+  return applyEffects(state, bible, meals).applied.map((a) => (a.type === 'use' ? { ...a, text: ALONG } : a));
 }
+/** Marks a use the rules made themselves (the page says "eats" for it). */
+const ALONG = 'eats along the way';
 
 /** Adds what each character witnessed to their memories, keeping the most recent ones. */
 export function remember(state, witnessed, clockLabel) {
@@ -356,33 +448,72 @@ export function remember(state, witnessed, clockLabel) {
 }
 
 /**
- * The hour passes for every body: hunger rises, energy falls (or comes back in sleep), and starving or
- * exhausted characters lose health (hunger from FAMISHED: 1 an hour, at 100: 2). Bedtime and waking, countdowns on a new day, and death. Gives what
- * happened that the story should know (deaths, people dropping asleep).
+ * The hour passes for every body: needs build up (hunger, and the world's own), energy falls or comes back in
+ * sleep, and those in want lose health (a need that harms: half its harm from FAMISHED, all of it at 100).
+ * Conditions do their work and run out. Bedtime and waking, countdowns and meters on a new day, and death.
+ * Gives what happened that the story should know (deaths, people dropping asleep); what only the narrator and
+ * the person may know (a hidden condition turning) goes to `state.unseen`. Without `bible`, only the needs the
+ * rules know themselves.
  */
-export function passHour(state, nextTick) {
+export function passHour(state, nextTick, bible = { needs: state.needs }) {
   const notes = [];
+  const unseen = [];
   const { hour } = clockAt(nextTick);
+  const defs = needDefs(bible);
+  const kinds = conditionDefs(bible);
   for (const [name, c] of Object.entries(state.characters)) {
     if (c.status === 'dead') continue;
     const asleep = c.status === 'asleep';
     const n = c.needs;
-    if ('hunger' in n) n.hunger = clamp(n.hunger + (asleep ? 2 : 4), 0, 100);
-    if ('energy' in n) n.energy = clamp(n.energy + (asleep ? 10 : -4), 0, 100);
-    // Starving kills slowly (about two days at the worst), so there is time to see it and to help.
     const before = n.health;
-    if (n.hunger >= 100) n.health -= 2;
-    else if (n.hunger >= FAMISHED) n.health -= 1;
-    const starved = before > 0 && n.health <= 0;
-    if (n.energy <= 0) n.health -= 1;
-    // Sleep heals, when not hungry: slowly (a night gives back about 14).
-    if (asleep && n.health > 0 && !(n.hunger >= 70) && !(n.energy <= 10)) n.health += 2;
+    let cause = '';
+    const hurt = (by, why) => {
+      if (!('health' in n) || !(by > 0)) return;
+      const was = n.health;
+      n.health -= by;
+      if (was > 0 && n.health <= 0) cause = why;
+    };
+    // Want kills slowly (hunger: about two days at the worst), so there is time to see it and to help.
+    let inWant = false;
+    for (const d of Object.values(defs)) {
+      if (!(d.name in n) || !worseWhenHigh(d.name)) continue;
+      n[d.name] = clamp(Math.round((n[d.name] + (asleep ? d.asleep : d.perHour)) * 10) / 10, 0, 100);
+      if (d.harm > 0 && n[d.name] >= HUNGRY) inWant = true;
+      if (n[d.name] >= 100) hurt(d.harm, d.name);
+      else if (n[d.name] >= FAMISHED) hurt(Math.ceil(d.harm / 2), d.name);
+    }
+    if ('energy' in n) {
+      n.energy = clamp(n.energy + (asleep ? 10 : -4), 0, 100);
+      if (n.energy <= 0) hurt(1, 'exhaustion');
+    }
+    // Conditions: what they do to the body each hour, and what follows when their time is up.
+    for (const [kind, held] of Object.entries(c.conditions ?? {})) {
+      const def = kinds[kind];
+      if (!def) continue;
+      if (def.healthPerHour < 0) hurt(-def.healthPerHour, kind);
+      else if (def.healthPerHour > 0 && n.health > 0) n.health += def.healthPerHour;
+      if (held.left == null) continue;
+      held.left -= 1;
+      if (held.left > 0) continue;
+      loseCondition(state, bible, name, kind);
+      const then = match(Object.keys(kinds), def.then);
+      if (same(def.then, 'dead')) {
+        if ('health' in n) n.health = 0;
+        cause ||= kind;
+        c.fate = kind;
+      } else if (then && gainCondition(state, bible, name, then, nextTick)) {
+        (def.hidden || kinds[then].hidden ? unseen : notes).push(`${name} is no longer ${kind}: now ${then}. ${kinds[then].description}`.trim());
+      } else (def.hidden ? unseen : notes).push(`${name} is no longer ${kind}.`);
+    }
+    // Sleep heals, when not in want: slowly (a night gives back about 14).
+    if (asleep && n.health > 0 && !inWant && !(n.energy <= 10)) n.health += 2;
     if ('health' in n) n.health = clamp(n.health, 0, 100);
-    if (n.health <= 0) {
+    if (n.health <= 0 || c.fate) {
       c.status = 'dead';
       c.mood = 'dead';
+      delete c.fate;
       // Said with its cause, so the story tells the death that happened (not a mystery, when it was hunger).
-      const cause = starved ? 'hunger' : before > 0 ? 'exhaustion' : '';
+      cause = (cause || (before > 0 ? 'exhaustion' : '')).toLowerCase();
       c.died = { at: clockAt(nextTick).label.split(' (')[0], cause };
       notes.push(`${name} has died${cause ? ` of ${cause}` : ''}${asleep ? ', asleep' : ''}${c.location ? `, at ${c.location}` : ''}.`);
       continue;
@@ -394,6 +525,17 @@ export function passHour(state, nextTick) {
       notes.push(`${name} falls asleep from exhaustion.`);
     }
   }
+  // Meters drift once a day, and say so once when they reach an end.
+  for (const m of state.meters ?? []) {
+    const def = (bible.meters ?? []).find((x) => x.name === m.name) ?? {};
+    if (hour === 0) m.value = clamp(Math.round(m.value + num(def.perDay)), 0, 100);
+    const end = m.value >= 100 ? 'full' : m.value <= 0 ? 'empty' : '';
+    const what = end === 'full' ? def.atFull : end === 'empty' ? def.atEmpty : '';
+    if (end && what && m.told !== end) notes.push(`${m.name} has reached ${end === 'full' ? 100 : 0}: ${what}`);
+    if (end) m.told = end;
+    else delete m.told;
+  }
+  state.unseen = unseen;
   if (hour === 0) {
     for (const cd of state.countdowns) {
       if (cd.days <= 0) continue;

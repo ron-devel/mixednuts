@@ -66,7 +66,23 @@ export async function defaultResponder({ kind, prompt, name }) {
   if (kind === 'bible') {
     const { placeholderBible } = await import('../worker/placeholder.js');
     const seed = prompt.replace(/^The seed for this world:\s*/, '');
-    return { ...placeholderBible(seed), premise: `A world from the fake Claude, grown from "${seed}".`, needs: [] };
+    const bible = { ...placeholderBible(seed), premise: `A world from the fake Claude, grown from "${seed}".`, needs: [] };
+    if (!/vampire/i.test(seed)) return bible;
+    // A seed with "vampire" in it: a world with a need, conditions and a meter of its own, to try them locally.
+    const [first, second] = bible.characters;
+    return {
+      ...bible,
+      needs: ['hunger'],
+      worldNeeds: [{ name: 'Blood thirst', description: 'A dry burning that drowns out every other thought.', perHour: 6, start: 50, harm: 2, onlyWith: 'a vampire' }],
+      conditions: [
+        { name: 'a vampire', description: 'You must drink, and the townsfolk must never know.', hidden: true, healthPerHour: 0, hours: 0, then: '' },
+        { name: 'bitten', description: 'The bite burns. By tomorrow you will be one of them.', hidden: true, healthPerHour: 0, hours: 8, then: 'a vampire' },
+        { name: 'wounded', description: 'Bleeding, and slower for it.', hidden: false, healthPerHour: -1, hours: 0, then: '' },
+      ],
+      meters: [{ name: "The town's suspicion", description: 'How sure the town is that something walks among them.', start: 20, perDay: 5, atFull: 'The townsfolk take up torches.', atEmpty: '' }],
+      resources: [...bible.resources, { name: 'Blood vials', unit: 'vial', description: 'Stolen from the surgery.', worldStock: 2, relieves: 'Blood thirst', perUnit: 50 }],
+      characters: bible.characters.map((c) => ({ ...c, conditions: c === first ? ['a vampire'] : c === second ? ['bitten'] : [] })),
+    };
   }
   if (kind === 'decision') {
     const here = prompt.match(/Here with you: ([^.]*)\./)?.[1] ?? 'nobody else';
@@ -80,6 +96,10 @@ export async function defaultResponder({ kind, prompt, name }) {
     const effects = tries
       .filter((t) => /Walk to the square/.test(t.what))
       .map((t) => ({ type: 'move', character: t.name, target: 'the square', key: '', amount: 0, text: '' }));
+    // In a world with a meter and conditions (the fake's vampire world): the meter creeps, and a very bad roll wounds.
+    const meter = prompt.match(/^- (The town's suspicion): \d+\/100$/m)?.[1];
+    if (meter && tries.length) effects.push({ type: 'meter', character: '', target: '', key: meter, amount: 2, text: 'talk in the square' });
+    if (meter) for (const t of tries.filter((x) => x.roll <= 2)) effects.push({ type: 'condition', character: t.name, target: '', key: 'wounded', amount: 1, text: 'a fall on the ice' });
     return {
       headline: tries.length ? `${tries[0].name} and the others` : 'Quiet',
       summary: tries.length ? `${tries.map((t) => t.name).join(', ')} go about their hour.` : 'Nothing happens.',

@@ -87,7 +87,7 @@ export class World extends DurableObject {
       if (replay && detail && row.n === replay.n + 1) {
         replayHour(replay.state, bible, row.n, detail);
         replay.n = row.n;
-        snapshot = json(snapshotOf(replay.state));
+        snapshot = json(snapshotOf(replay.state, bible));
       } else {
         replay = null; // a gap (an hour without its workings): later hours get their salience, not a snapshot
         snapshot = 'null';
@@ -102,10 +102,10 @@ export class World extends DurableObject {
       const people = (s) => json(Object.entries(s.characters).map(([k, c]) => [k, c.location, c.status, c.feelings]));
       let real = null;
       let replayed = null;
-      if (!next) [real, replayed] = [snapshotOf(this.get('state')), snapshotOf(replay.state)];
+      if (!next) [real, replayed] = [snapshotOf(this.get('state'), bible), snapshotOf(replay.state, bible)];
       else if (next.snapshot && next.snapshot !== 'null') {
         real = parse(next.snapshot);
-        replayed = snapshotOf(replayHour(structuredClone(replay.state), bible, next.n, parse(next.detail)));
+        replayed = snapshotOf(replayHour(structuredClone(replay.state), bible, next.n, parse(next.detail)), bible);
       }
       if (real) {
         this.event('timeline', people(real) === people(replayed) ? `history rebuilt up to hour ${replay.n}` : `history rebuilt up to hour ${replay.n}, but it differs from the real world there`);
@@ -746,7 +746,7 @@ export class World extends DurableObject {
       const tick = { ...hour.tick, at: new Date().toISOString() };
       this.sql.exec(
         'INSERT INTO ticks (n, at, clock, roll, headline, summary, prose, detail, snapshot, salience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.summary || null, tick.prose, json(tick.detail), json(snapshotOf(hour.state)), salienceOf(tick.detail),
+        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.summary || null, tick.prose, json(tick.detail), json(snapshotOf(hour.state, bible)), salienceOf(tick.detail),
       );
       this.set('state', hour.state);
       // Delivered: the events, and the whispers of those who thought this hour (the others wait).
@@ -797,14 +797,20 @@ export class World extends DurableObject {
     const state = this.get('state');
     const recent = this.sql.exec('SELECT * FROM ticks ORDER BY n DESC LIMIT ?', ticks).toArray();
     if (!admin) {
+      const hiddenKinds = new Set((bible.conditions ?? []).filter((c) => c.hidden).map((c) => c.name));
       const view = {
-        bible: { ...bible, characters: bible.characters.map(({ secret, goal, drives, ...rest }) => rest), gameMasterStyle: undefined, bonds: undefined },
+        // Who starts with which condition stays out (some are hidden); the kinds of condition are common knowledge.
+        bible: { ...bible, characters: bible.characters.map(({ secret, goal, drives, conditions, ...rest }) => rest), gameMasterStyle: undefined, bonds: undefined },
         state: {
           needs: state.needs,
           stock: state.stock,
           countdowns: state.countdowns,
+          meters: (state.meters ?? []).map(({ name, value }) => ({ name, value })),
           characters: Object.fromEntries(
-            Object.entries(state.characters).map(([name, c]) => [name, { status: c.status, location: c.location, mood: c.mood, needs: c.needs, holdings: c.holdings }]),
+            Object.entries(state.characters).map(([name, c]) => [
+              name,
+              { status: c.status, location: c.location, mood: c.mood, needs: c.needs, holdings: c.holdings, conditions: Object.keys(c.conditions ?? {}).filter((k) => !hiddenKinds.has(k)) },
+            ]),
           ),
         },
         status: this.status(),

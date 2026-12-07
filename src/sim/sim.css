@@ -164,11 +164,16 @@ body.sim {
 }
 .need {
   display: grid;
-  grid-template-columns: 4.5em 1fr 2em;
+  grid-template-columns: 6.5em 1fr 2em;
   gap: 6px;
   align-items: center;
   font-size: 0.8em;
   color: var(--faint);
+}
+.need > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .need .bar {
   height: 6px;
@@ -914,10 +919,39 @@ body.sim {
 .chip.deadline strong {
   color: var(--stage);
 }
-.chip.deadline.urgent {
+.chip.deadline.urgent,
+.chip.meter.urgent {
   border-color: var(--stage);
   background: color-mix(in srgb, var(--stage) 14%, transparent);
   color: var(--text);
+}
+.chip.meter .meter-bar {
+  width: 44px;
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--faint) 25%, transparent);
+  overflow: hidden;
+}
+.chip.meter .meter-bar .fill {
+  display: block;
+  height: 100%;
+  background: var(--stage);
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 4px 0;
+}
+.tag {
+  font-size: 0.75em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--faint) 45%, transparent);
+  color: var(--text);
+}
+.tag.secret {
+  border-style: dashed;
 }
 
 .cast-strip {

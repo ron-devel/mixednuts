@@ -84,16 +84,36 @@ function tickItem(tick, isNew = false) {
   return li;
 }
 
-/** A need as a small bar. Hunger is worse when full, the others when empty. */
+/** A need as a small bar. Energy and health are worse when empty; hunger and a world's own needs when full. */
 function needBar(need, value) {
-  const bad = need === 'hunger' ? value : 100 - value;
+  const bad = need === 'energy' || need === 'health' ? 100 - value : value;
   const row = el('div', null, 'need');
+  row.title = state?.bible?.worldNeeds?.find((n) => n.name === need)?.description ?? '';
   const bar = el('span', null, 'bar');
   const fill = el('span', null, bad >= 70 ? 'fill bad' : bad >= 45 ? 'fill warn' : 'fill');
   fill.style.width = `${value}%`;
   bar.append(fill);
-  row.append(el('span', need), bar, el('span', String(value)));
+  row.append(el('span', need), bar, el('span', String(Math.round(value))));
   return row;
+}
+
+/** The conditions someone is in, as [{ name, hidden }]: now (an object for admins, visible names for everyone) or from a past hour. */
+function conditionsOf(c) {
+  const hidden = new Set((state?.bible?.conditions ?? []).filter((k) => k.hidden).map((k) => k.name));
+  const list = Array.isArray(c?.conditions) ? c.conditions : Object.keys(c?.conditions ?? {});
+  return list.map((k) => (typeof k === 'string' ? { name: k, hidden: hidden.has(k) } : k));
+}
+/** Their conditions as small tags (hidden ones, which only admins are sent, are marked), or null when they have none. */
+function conditionTags(c) {
+  const kinds = conditionsOf(c);
+  if (!kinds.length) return null;
+  const box = el('div', null, 'tags');
+  for (const k of kinds) {
+    const tag = el('span', k.hidden ? `${k.name} · hidden` : k.name, `tag${k.hidden ? ' secret' : ''}`);
+    tag.title = state?.bible?.conditions?.find((x) => x.name === k.name)?.description ?? '';
+    box.append(tag);
+  }
+  return box;
 }
 
 /** One card per character: what anyone could see; for admins, their mind too. */
@@ -128,6 +148,8 @@ function card(name, c, sheet, admin, portrait) {
   if (declined) div.append(el('div', `No portrait: ${declined}`, 'small declined'));
   div.append(el('h3', name), el('div', `${sheet?.role ?? ''} · ${c.status === 'awake' ? c.mood : c.status}`, 'small'));
   div.append(el('div', `at ${c.location}`), el('div', `carries ${amounts(c.holdings)}`, 'small'));
+  const tags = conditionTags(c);
+  if (tags) div.append(tags);
   for (const [need, value] of Object.entries(c.needs ?? {})) div.append(needBar(need, value));
   // Their thread through the story: every hour they spoke, newest first; a click goes to that hour.
   const spoke = timeline.rows().filter((r) => r.voices?.[name]?.say).reverse();
@@ -222,6 +244,14 @@ function render(view) {
   $('plan-box').hidden = !bible.map;
   $('plan').textContent = bible.map ?? '';
   $('places').replaceChildren(...bible.places.map((p, i) => el('li', `${bible.map ? `${String.fromCharCode(65 + i)} · ` : ''}${p.name}: ${p.description}`)));
+  // A world's own rules: its needs, the conditions people can be in, and what rises and falls for everyone.
+  const rules = [
+    ...(bible.worldNeeds ?? []).map((n) => `${n.name} (a need${n.onlyWith ? ` of anyone who is ${n.onlyWith}` : ''}): ${n.description}`),
+    ...(bible.conditions ?? []).map((k) => `${k.name} (a condition${k.hidden ? ', hidden from others' : ''}): ${k.description}`),
+    ...(bible.meters ?? []).map((m) => `${m.name} (0 to 100): ${m.description}${m.atFull ? ` At 100: ${m.atFull}` : ''}${m.atEmpty ? ` At 0: ${m.atEmpty}` : ''}`),
+  ];
+  $('rules-box').hidden = !rules.length;
+  $('rules').replaceChildren(...rules.map((r) => el('li', r)));
   const placePictures = bible.places.filter((p) => view.pictures?.place?.[p.name]);
   $('place-pictures').replaceChildren(
     ...placePictures.map((p) => {
@@ -335,6 +365,8 @@ function bubbleFor(name, { full }) {
   if (mind.say) b.append(el('p', `“${mind.say}”`, 'say'));
   if (full) {
     // How they are: needs (health and the rest, when the world tracks them) and what they carry.
+    const tags = conditionTags(c);
+    if (tags) b.append(tags);
     const needs = Object.entries(c.needs ?? {});
     if (needs.length) {
       const box = el('div', null, 'mini-needs');
@@ -595,6 +627,18 @@ function renderHud(view, clock) {
     c.title = view.bible.countdowns?.find((x) => x.name === cd.name)?.description ?? '';
     chips.push(c);
   }
+  for (const m of view.state.meters ?? []) {
+    const def = view.bible.meters?.find((x) => x.name === m.name) ?? {};
+    // Near an end that means something, it presses.
+    const near = (def.atFull && m.value >= 75) || (def.atEmpty && m.value <= 25);
+    const bar = el('span', null, 'meter-bar');
+    const fill = el('span', null, 'fill');
+    fill.style.width = `${m.value}%`;
+    bar.append(fill);
+    const c = chip(`meter${near ? ' urgent' : ''}`, el('strong', String(m.value)), el('span', m.name), bar);
+    c.title = [def.description, def.atFull && `At 100: ${def.atFull}`, def.atEmpty && `At 0: ${def.atEmpty}`].filter(Boolean).join(' ');
+    chips.push(c);
+  }
   for (const [what, n] of Object.entries(view.state.stock ?? {})) {
     const c = chip('store', el('strong', String(n)), el('span', what));
     c.title = `In the common stores: ${n} ${what}`;
@@ -628,10 +672,11 @@ function renderCast(view) {
       face.append(portrait ? pictureOf(portrait, '', 'face') : el('span', initialsOf(name), 'face initials'));
       const hungry = (c.needs?.hunger ?? 0) >= 70;
       const hurt = (c.needs?.health ?? 100) <= 50;
+      const kinds = conditionsOf(c).map((k) => k.name);
       const mark = c.status === 'dead' ? '✝' : c.status === 'asleep' ? 'z' : hurt ? '!' : hungry ? '!' : '';
       if (mark) face.append(el('span', mark, `mark${hurt || hungry ? ' warn' : ''}`));
       b.append(face, el('span', name.replace(/^Dr\.? /, '').split(/\s+/)[0], 'cast-name'), el('span', c.status === 'awake' ? c.mood : c.status, 'cast-mood'));
-      b.title = [`${name}`, c.status === 'awake' ? c.mood : c.status, `at ${c.location}`, hurt ? 'in poor health' : '', hungry ? 'very hungry' : ''].filter(Boolean).join(' · ');
+      b.title = [`${name}`, c.status === 'awake' ? c.mood : c.status, `at ${c.location}`, hurt ? 'in poor health' : '', hungry ? 'very hungry' : '', ...kinds].filter(Boolean).join(' · ');
       b.addEventListener('click', () => pick(name));
       return b;
     }),

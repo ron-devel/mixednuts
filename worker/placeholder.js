@@ -39,6 +39,9 @@ export function placeholderBible(seed) {
     places: PLACES.map((name) => ({ name, description: 'Where people pass by and notice things.' })),
     map: PLACEHOLDER_MAP,
     needs: ['hunger'],
+    worldNeeds: [],
+    conditions: [],
+    meters: [],
     resources: [
       { name: 'bread', unit: 'loaf', description: 'Baked once a day, never enough.', worldStock: 8, relieves: 'hunger', perUnit: 30 },
       { name: 'coins', unit: 'coin', description: 'Old silver.', worldStock: 0, relieves: 'none', perUnit: 0 },
@@ -53,6 +56,7 @@ export function placeholderBible(seed) {
       goal: 'To get through the winter without owing anyone.',
       secret: 'Something they have never told anyone.',
       location: r.pick(PLACES),
+      conditions: [],
       holdings: [
         { resource: 'bread', amount: r.roll(3) - 1 },
         { resource: 'coins', amount: r.roll(6) },

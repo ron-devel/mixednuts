@@ -1,7 +1,7 @@
 // What Claude is told. Systems are lists of parts, most lasting first (the world, then who you are or the story
 // so far), so the API can keep them in its prompt cache; what changes each hour (the clock, who is where, needs,
 // memories, intentions) is the prompt after them.
-import { ASPECTS, EFFECT_TYPES, FAMISHED, clockAt, companions, foodsOf, needWord } from './rules.js';
+import { ASPECTS, EFFECT_TYPES, FAMISHED, clockAt, companions, conditionDefs, foodsOf, harmfulNeeds, needDefs, needWord } from './rules.js';
 import { geographyText, nearbyText } from './geography.js';
 
 /** The hours before this one that the narrator sees; days before are in the story so far (the chronicle). */
@@ -40,11 +40,15 @@ export const BIBLE_SYSTEM = `You create small worlds for a simulation that runs 
 Make it specific and alive, and build in pressure, so that stories happen on their own:
 - 4 to 6 places.
 - needs: which bodily needs the simulation tracks ("hunger", "energy", "health"). Leave it empty unless survival is central to this world (a siege, a shipwreck, zombies): people still eat and sleep, but the story is about something else.
-- 2 to 4 resources that matter here and are limited (food, fuel, money, medicine, favours, secrets on paper...). For each: how much the world has in common stock, whether using it relieves a tracked need ("hunger", "energy" or "health", or "none") and by how much per unit (e.g. a meal relieves 30 hunger).
+- worldNeeds: needs of this world's own, if the seed has one that the three above don't cover: something that builds up in a person hour by hour and presses on them (a vampire's thirst, cold, dread, withdrawal, the suspicion gathering on a spy). 0 to 100, worse when high. For each: perHour (how fast it grows while awake; hunger grows 4, so 2 to 6 is usual), start, harm (health lost each hour at 100; 0 if it presses but doesn't kill; hunger is 2), and onlyWith (the name of a condition, if only people in that condition feel it; "" for everyone). Usually none, at most 2.
+- conditions: states a person can be in that the story turns on and that can be gained and lost (bitten, infected, wounded, a vampire, crowned, in disguise, under arrest). For each: what it means (told to whoever has it), hidden (true if others can't see it), healthPerHour (what it does to the body each hour: -1 for a festering wound, 0 for most), hours (how long it lasts; 0 if it lasts until something ends it) and then (what follows when the hours are up: another condition's name, "dead", or ""). Give each character the conditions they start with. None unless the seed needs them, at most 5.
+- meters: things about the whole world that rise and fall where everyone can see (the horde at the gates, public order, the flood, the town's suspicion, a ship's morale). 0 to 100. For each: start, perDay (how it drifts by itself each day, plus or minus; the story moves it too), and what happens at 100 (atFull) and at 0 (atEmpty), "" for an end that means nothing. Usually none or one, at most 3.
+- 2 to 4 resources that matter here and are limited (food, fuel, money, medicine, favours, secrets on paper...). For each: how much the world has in common stock, whether using it relieves a tracked need ("hunger", "energy", "health" or one of the worldNeeds by its exact name, or "none") and by how much per unit (e.g. a meal relieves 30 hunger).
+- Size what people live on for days, not months, so that it presses: a person eats about 3 units a day of a food that relieves 30 hunger, so 8 people with 150 units have less than a week. What everyone carries plus the common stock should last 4 to 10 days when survival is central. A need that harms and that no resource relieves kills everyone who feels it within days unless the story relieves it: mean that, or give it a cure.
 - 4 to 6 drives that matter in this world (for example ambition, faith, fear, pride, desire, loyalty, greed, curiosity).
 - 4 to 8 characters: 6 to 8 when the seed has factions, groups or a crowd to lead, fewer for an intimate story. Every character has a secret, a long-term goal that pulls against someone else's, a starting place, a few belongings, and their drives on a scale of 0 to 10.
 - A few bonds between characters (trust, affection, attraction, resentment or jealousy, from -10 to 10) with a reason: old loves, grudges, debts.
-- 0 to 2 countdowns in days, if the seed has a deadline (the ferry stops in 60 days).
+- 0 to 2 countdowns in days, if the seed has a deadline. Stories live on the near one: put it inside the first 10 days where the seed allows (the ferry stops in 8 days, not 60).
 - A map (see below).
 - An art style for the world's pictures (portraits and places are painted from it): one line on medium, palette, light and era, chosen to fit the tone. And for every character, how they look: age, face, hair, build, clothes, nothing secret.
 Keep each description to one or two sentences. Use the exact same names everywhere.
@@ -62,7 +66,20 @@ export function bibleText(bible, { secrets = true } = {}) {
   const people = bible.characters
     .map((c) => `- ${c.name}, ${c.role}. ${c.personality}${secrets ? ` Wants: ${c.goal} Secret: ${c.secret}` : ''}`)
     .join('\n');
-  const needs = (bible.needs ?? []).length ? `## Bodies\nThis world tracks: ${bible.needs.join(', ')}.` : '';
+  const defs = needDefs(bible);
+  const own = Object.values(defs).filter((d) => d.description);
+  const needs = Object.keys(defs).length
+    ? `## Bodies\nThis world tracks: ${Object.keys(defs).join(', ')}.${own.map((d) => `\n- ${d.name}${d.onlyWith ? ` (only for someone who is ${d.onlyWith})` : ''}: ${d.description}${d.harm ? ' Unmet, it kills.' : ''}`).join('')}`
+    : '';
+  const kinds = Object.values(conditionDefs(bible));
+  const conditions = kinds.length
+    ? `## Conditions a person can be in\n${kinds
+        .map((k) => `- ${k.name}${k.hidden ? ' (can\'t be seen by others)' : ''}: ${k.description}${k.hours ? ` Lasts ${k.hours} hours${k.then ? `, then: ${k.then}` : ''}.` : ''}`)
+        .join('\n')}${secrets ? `\nAt the start: ${bible.characters.filter((c) => (c.conditions ?? []).length).map((c) => `${c.name} is ${c.conditions.join(' and ')}`).join('; ') || 'nobody is in any of them'}.` : ''}`
+    : '';
+  const meters = (bible.meters ?? []).length
+    ? `## How things stand in the world (0 to 100)\n${bible.meters.map((m) => `- ${m.name}: ${m.description}${m.atFull ? ` At 100: ${m.atFull}` : ''}${m.atEmpty ? ` At 0: ${m.atEmpty}` : ''}`).join('\n')}`
+    : '';
   const parts = [
     `# ${bible.title}`,
     bible.premise,
@@ -72,6 +89,8 @@ export function bibleText(bible, { secrets = true } = {}) {
     geographyText(bible),
     `## Resources\n${resources}`,
     needs,
+    conditions,
+    meters,
     `## People\n${people}`,
   ].filter(Boolean);
   if (secrets) parts.push(`## How to run this world\n${bible.gameMasterStyle}`);
@@ -127,6 +146,9 @@ ${memories.length ? memories.map((m) => `- ${m}`).join('\n') : '- Nothing much.'
 Rewrite "your life so far" for yourself, in the first person: 4 to 8 sentences. Keep what still matters from before${life ? '' : ' (there is nothing before: this was your first day here)'}, add what today changed (people, promises, debts, suspicions, hopes), and let small things fade. Only what you yourself know.${goals}`;
 }
 
+/** The conditions on someone that others can see. */
+const seenOn = (bible, c) => Object.keys(c?.conditions ?? {}).filter((k) => !conditionDefs(bible)[k]?.hidden);
+
 function holdingsText(holdings) {
   const items = Object.entries(holdings).filter(([, n]) => n > 0);
   return items.length ? items.map(([r, n]) => `${n} ${r}`).join(', ') : 'nothing';
@@ -154,8 +176,11 @@ export function perceptionPrompt({ bible, state, name, tick, whisper = '' }) {
   const clock = clockAt(tick);
   const here = companions(state, name);
   const people = here.length
-    ? here.map((o) => `${o.name}${o.status === 'asleep' ? ' (asleep)' : ` (looks ${o.mood})`}`).join(', ')
+    ? here.map((o) => `${o.name} (${[o.status === 'asleep' ? 'asleep' : `looks ${o.mood}`, ...seenOn(bible, state.characters[o.name])].join(', ')})`).join(', ')
     : 'nobody else';
+  const mine = Object.keys(c.conditions ?? {});
+  const kinds = conditionDefs(bible);
+  const meters = (state.meters ?? []).map((m) => `- ${m.name}: ${m.value}/100`).join('\n');
   const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left. ${cd.description}`).join('\n');
   const foods = bible ? foodsOf(state, bible) : [];
   const hungryWithout =
@@ -164,7 +189,9 @@ export function perceptionPrompt({ bible, state, name, tick, whisper = '' }) {
       : '';
   return [
     `# Now\nIt is ${clock.label}. You are at ${c.location}. Here with you: ${people}.${bible ? ` ${nearbyText(bible, state, name)}`.trimEnd() : ''}`,
-    state.needs.length ? `# Your body\n${state.needs.map((n) => `${n}: ${needWord(n, c.needs[n])} (${c.needs[n]}/100)`).join(', ')}` : '',
+    Object.keys(c.needs).length ? `# Your body\n${state.needs.filter((n) => n in c.needs).map((n) => `${n}: ${needWord(n, c.needs[n])} (${c.needs[n]}/100)`).join(', ')}` : '',
+    mine.length ? `# You are\n${mine.map((k) => `- ${k}${kinds[k]?.hidden ? ' (nobody can see it)' : ''}: ${kinds[k]?.description ?? ''}`).join('\n')}` : '',
+    meters ? `# How things stand\n${meters}` : '',
     `# You carry\n${carriesText(c.holdings, foods)}${hungryWithout}`,
     `# What everyone knows is left in common stores\n${holdingsText(state.stock)}`,
     countdowns ? `# Deadlines\n${countdowns}` : '',
@@ -208,7 +235,9 @@ Write:
   - use: character uses up amount of key (eating, burning, taking medicine): always name the resource in key and give an amount of at least 1. It comes from what they carry; what they lack is taken from the common stores. If they carry none and the stores are empty, the rules refuse, and they did not eat: don't write that they did.
   - world: the common stores of key change by amount (a catch of fish +6, a storm spoils food -4); text says why.
   - countdown: the countdown named key gains amount days (a delay +2, a deadline brought forward -1); text says why.
-  - need: character's key (one of the needs this world tracks, if any) changes by amount (an injury: health -15); text says why.
+  - need: character's key (one of the needs this world tracks, if any) changes by amount (an injury: health -15; a vampire who fed: the thirst -60); text says why.
+  - condition: character gains (amount 1) or loses (amount -1) the condition named key, one of this world's conditions, if it has any (bitten, wounded, crowned...); text says how. A hidden one stays unseen by the others until the story shows it.
+  - meter: the world's meter named key, if it has any, changes by amount, at most 30 (the horde +10 after the noise; public order -15 after the hanging); text says why.
   - drive: character's key (a drive) changes by amount, at most 3; text says why.
   - feeling: character's key (${ASPECTS.join(', ')}) towards target changes by amount: 2 to 5, up or down; text says why.
   - goal: character's key ("long" or "today") becomes text. Change "long" in the hour someone reaches their long-term goal, gives it up, or it stops making sense: text says what they want now.
@@ -245,7 +274,7 @@ export function storySoFar(chronicle) {
 }
 
 /** The changing part of the narrator's prompt: the state of the world, what happened recently, and this hour's intentions. */
-export function narratorPrompt({ bible, state, tick, recent, decisions, worldRoll, notes, momentsLeft = 0, events = [] }) {
+export function narratorPrompt({ bible, state, tick, recent, decisions, worldRoll, notes, unseen = [], momentsLeft = 0, events = [] }) {
   const clock = clockAt(tick);
   const foods = bible ? foodsOf(state, bible) : [];
   const people = Object.entries(state.characters)
@@ -255,8 +284,10 @@ export function narratorPrompt({ bible, state, tick, recent, decisions, worldRol
         const cause = c.died?.cause || (c.needs.hunger >= 100 ? 'hunger' : '');
         return `- ${name}: dead${c.died?.at ? ` since ${c.died.at}` : ''}${cause ? ` (died of ${cause}: the body shows it to anyone who looks)` : ''}, at ${c.location}`;
       }
-      const needs = state.needs.map((n) => `, ${n} ${c.needs[n]}`).join('');
-      return `- ${name}: ${c.status}, at ${c.location}${needs}; carries ${carriesText(c.holdings, foods)}; mood ${c.mood}; today: ${c.goals.today || '—'}${wantsNow(bible, name, c)}`;
+      const needs = state.needs.filter((n) => n in c.needs).map((n) => `, ${n} ${c.needs[n]}`).join('');
+      const kinds = conditionDefs(bible);
+      const is = Object.entries(c.conditions ?? {}).map(([k, held]) => `${k}${kinds[k]?.hidden ? ' (hidden)' : ''}${held.left ? ` (${held.left} hours left${kinds[k]?.then ? `, then ${kinds[k].then}` : ''})` : ''}`);
+      return `- ${name}: ${c.status}${is.length ? `, ${is.join(', ')}` : ''}, at ${c.location}${needs}; carries ${carriesText(c.holdings, foods)}; mood ${c.mood}; today: ${c.goals.today || '—'}${wantsNow(bible, name, c)}`;
     })
     .join('\n');
   const minds = Object.entries(decisions).length
@@ -267,11 +298,12 @@ export function narratorPrompt({ bible, state, tick, recent, decisions, worldRol
   const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left`).join('\n');
   return [
     `## What happened recently\n${recentText(recent)}`,
-    `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${countdowns}`,
+    `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${[countdowns, ...(state.meters ?? []).map((m) => `- ${m.name}: ${m.value}/100`)].filter(Boolean).join('\n')}`,
     `## People\n${people}`,
-    dangerText(state, foods),
+    dangerText(state, bible),
     feelingsNow(state),
     notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
+    unseen.length ? `## Also this hour, seen by nobody (known to you and to the person it happens to)\n${unseen.map((n) => `- ${n}`).join('\n')}` : '',
     state.refused?.length ? `## Refused by the rules last hour (don't repeat these: names as written, and only what people or the stores have)\n${state.refused.map((r) => `- ${r}`).join('\n')}` : '',
     events.length ? `## Sent by the gods this hour (make these happen)\n${events.map((e) => `- ${e}`).join('\n')}` : '',
     `## What each awake character tries this hour\n${minds}`,
@@ -328,21 +360,34 @@ function feelingsNow(state) {
   return lines.length ? `## How people feel about each other now (-10 to 10; what isn't listed is 0)\n${lines.join('\n')}` : '';
 }
 
-/** Who is starving or failing, said outright: numbers in a list of people are easily read past. */
-function dangerText(state, foods) {
+/** Who is in want or failing, said outright: numbers in a list of people are easily read past. */
+function dangerText(state, bible) {
   if (!state.needs.includes('health')) return '';
+  const harmful = bible ? harmfulNeeds(state, bible) : [];
+  const kinds = conditionDefs(bible);
   const lines = [];
   for (const [name, c] of Object.entries(state.characters)) {
     if (c.status === 'dead') continue;
     const n = c.needs;
     const what = [];
-    if (n.hunger >= FAMISHED) what.push(`is ${needWord('hunger', n.hunger)} (hunger ${n.hunger})${foods.length && !foods.some((f) => c.holdings[f] > 0) ? ' and carries no food' : ''}`);
+    for (const need of harmful) {
+      if (!(n[need.name] >= FAMISHED)) continue;
+      const word = need.name === 'hunger' ? `is ${needWord('hunger', n.hunger)} (hunger ${n.hunger})` : `suffers from ${need.name} (${n[need.name]})`;
+      what.push(`${word}${need.reliefs.length && !need.reliefs.some((f) => c.holdings[f] > 0) ? ` and carries no ${need.name === 'hunger' ? 'food' : need.reliefs.join(' or ')}` : ''}`);
+    }
     if (n.energy <= 10) what.push(`is exhausted (energy ${n.energy})`);
+    for (const [k, held] of Object.entries(c.conditions ?? {})) {
+      const def = kinds[k];
+      if (!def) continue;
+      if (def.then.toLowerCase() === 'dead' && held.left) what.push(`is ${k} and dies of it in ${held.left} hours unless it ends`);
+      else if (def.healthPerHour < 0) what.push(`is ${k} (health ${def.healthPerHour} an hour)`);
+    }
     if (n.health <= 50) what.push(`is ${needWord('health', n.health)} (health ${n.health})`);
     if (what.length) lines.push(`- ${name} ${what.join(', ')}.`);
   }
   if (!lines.length) return '';
-  const stores = foods.length ? ` The common stores hold ${foods.map((f) => `${state.stock[f] ?? 0} ${f}`).join(', ')}.` : '';
+  const reliefs = [...new Set(harmful.flatMap((h) => h.reliefs))];
+  const stores = reliefs.length ? ` The common stores hold ${reliefs.map((f) => `${state.stock[f] ?? 0} ${f}`).join(', ')}.` : '';
   return `## In danger\n${lines.join('\n')}\nThis shows, and it matters more to them than talk: let it be seen and felt this hour, and let them or someone near them do something about it.${stores}`;
 }
 

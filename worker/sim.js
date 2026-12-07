@@ -22,6 +22,8 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   const rolls = Object.fromEntries(who.map((name) => [name, random.roll(20)]));
   const worldRoll = random.roll(20);
   const notes = next.notes ?? [];
+  // What only the narrator and the person concerned may know (a hidden condition turning).
+  const unseen = next.unseen ?? [];
 
   // Each awake character decides, without seeing the others' minds.
   const minded = {};
@@ -43,7 +45,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   if (!who.length && !events.length) {
     told = { headline: 'The night passes', summary: 'Everyone sleeps.', prose: `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.`, effects: [], witnessed: [] };
   } else {
-    const { record, result } = await minds.narrate({ bible, story, state: next, tick, recent, decisions, worldRoll, notes, momentsLeft, events });
+    const { record, result } = await minds.narrate({ bible, story, state: next, tick, recent, decisions, worldRoll, notes, unseen, momentsLeft, events });
     records.push(record);
     if (!result) return { error: record.error ?? 'the narrator gave no answer', records };
     told = result;
@@ -68,7 +70,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   // A whisper reached whoever decided this hour; they keep it as their own thought.
   const whispered = Object.fromEntries(Object.entries(whispers).filter(([name]) => decisions[name]));
   remember(next, Object.entries(whispered).map(([character, text]) => ({ character, memory: `A thought came to me, from nowhere: ${text}` })), clockAt(tick).label);
-  next.notes = passHour(next, tick + 1);
+  next.notes = passHour(next, tick + 1, bible);
 
   return {
     state: next,
@@ -80,7 +82,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
       headline: String(told.headline ?? '').slice(0, 120),
       summary: String(told.summary ?? '').trim().slice(0, 400),
       prose: String(told.prose ?? ''),
-      detail: { decisions, worldRoll, notes, applied, rejected, witnessed: [...(told.witnessed ?? []), ...seen], moment, gods: { events, whispers: whispered } },
+      detail: { decisions, worldRoll, notes, ...(unseen.length ? { unseen } : {}), applied, rejected, witnessed: [...(told.witnessed ?? []), ...seen], moment, gods: { events, whispers: whispered } },
     },
   };
 }
