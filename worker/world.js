@@ -38,6 +38,9 @@ const parse = (s) => (s == null ? null : JSON.parse(s));
 /** A tick without what happened inside it (minds and books), for everyone. */
 const publicTick = ({ detail, ...tick }) => tick;
 
+/** The same sentence, give or take case, spaces and the full stop. */
+const sameWords = (a, b) => String(a ?? '').toLowerCase().replace(/[\s.]+/g, ' ').trim() === String(b ?? '').toLowerCase().replace(/[\s.]+/g, ' ').trim();
+
 export class World extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -585,7 +588,9 @@ export class World extends DurableObject {
     const bible = this.get('bible');
     const state = this.get('state');
     const tries = due.tries ?? {};
-    const names = Object.keys(state.characters).filter((n) => !(due.done ?? []).includes(n) && state.characters[n].memories.length > 0 && (tries[n] ?? 0) < 2);
+    // The dead keep their last life; everyone else with a day to look back on writes theirs.
+    const waiting = (done) => Object.keys(state.characters).filter((n) => !done.includes(n) && state.characters[n].status !== 'dead' && state.characters[n].memories.length > 0 && (tries[n] ?? 0) < 2);
+    const names = waiting(due.done ?? []);
     if (!names.length) {
       this.set('livesDue', null);
       return;
@@ -597,11 +602,19 @@ export class World extends DurableObject {
         await Promise.all(
           names.slice(i, i + PARALLEL_MINDS).map(async (name) => {
             const c = state.characters[name];
-            const { record, result } = await minds.recallLife({ bible, name, day: due.day, life: c.life ?? '', memories: c.memories });
+            const { record, result } = await minds.recallLife({ bible, name, day: due.day, life: c.life ?? '', memories: c.memories, goal: c.goals.long });
             if (minds.kind === 'claude') this.recordCall(record, this.lastTick());
             if (result?.life) {
               c.life = String(result.life).slice(0, 3000);
               c.memories = c.memories.slice(-MEMORIES_AFTER_DAY);
+              // Looking back, they also say what they want now: a goal reached or given up is replaced.
+              const goal = String(result.goal ?? '').trim().slice(0, 300);
+              if (goal && !sameWords(goal, c.goals.long)) {
+                this.event('goal', `${name}, after day ${due.day}: "${goal}" (was: "${c.goals.long}")`);
+                c.goals.long = goal;
+              }
+              const tomorrow = String(result.tomorrow ?? '').trim().slice(0, 300);
+              if (tomorrow) c.goals.today = tomorrow;
               done.push(name);
             } else tries[name] = (tries[name] ?? 0) + 1;
           }),
@@ -609,7 +622,7 @@ export class World extends DurableObject {
       }
       // Nothing else changes the state meanwhile: ticks wait while the world is busy.
       this.set('state', state);
-      const left = Object.keys(state.characters).filter((n) => !done.includes(n) && state.characters[n].memories.length > 0 && (tries[n] ?? 0) < 2);
+      const left = waiting(done);
       this.set('livesDue', left.length ? { ...due, done, tries } : null);
     } finally {
       this.busy = false;

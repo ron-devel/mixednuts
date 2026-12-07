@@ -104,7 +104,7 @@ When asked what you try this hour, answer with:
 ${bibleText(bible, { secrets: false })}`;
   const own = `# Who you are
 You are ${name}, ${me.role}. ${me.personality}
-Your long-term goal: ${me.goal}
+What you wanted when this story began: ${me.goal} (what you want now is under "Your goals", each hour)
 Your secret (nobody else knows it): ${me.secret}
 
 # Your life so far
@@ -113,11 +113,18 @@ ${life || 'Your story here is only beginning.'}`;
 };
 
 /** At the end of a world day, a character folds the day's memories into their life so far. */
-export function lifePrompt({ day, life, memories }) {
+export function lifePrompt({ day, life, memories, goal = '' }) {
+  const goals = goal
+    ? `
+
+Then your goals, as they stand tonight.
+- goal: your long-term goal has been: "${goal}" If it still stands, give it again in the same words. If you have reached it, given it up, or what happened has made it pointless (the secret is out, the thing is done, the person is gone), say what you want now instead, in one sentence: something you can still work towards.
+- tomorrow: what you mean to do tomorrow, in one sentence.`
+    : '';
   return `Day ${day} is over. What you remember of it (most recent last):
 ${memories.length ? memories.map((m) => `- ${m}`).join('\n') : '- Nothing much.'}
 
-Rewrite "your life so far" for yourself, in the first person: 4 to 8 sentences. Keep what still matters from before${life ? '' : ' (there is nothing before: this was your first day here)'}, add what today changed (people, promises, debts, suspicions, hopes), and let small things fade. Only what you yourself know.`;
+Rewrite "your life so far" for yourself, in the first person: 4 to 8 sentences. Keep what still matters from before${life ? '' : ' (there is nothing before: this was your first day here)'}, add what today changed (people, promises, debts, suspicions, hopes), and let small things fade. Only what you yourself know.${goals}`;
 }
 
 function holdingsText(holdings) {
@@ -204,7 +211,7 @@ Write:
   - need: character's key (one of the needs this world tracks, if any) changes by amount (an injury: health -15); text says why.
   - drive: character's key (a drive) changes by amount, at most 3; text says why.
   - feeling: character's key (${ASPECTS.join(', ')}) towards target changes by amount: 2 to 5, up or down; text says why.
-  - goal: character's key ("long" or "today") becomes text.
+  - goal: character's key ("long" or "today") becomes text. Change "long" in the hour someone reaches their long-term goal, gives it up, or it stops making sense: text says what they want now.
   - wake / sleep: character wakes up or falls asleep.
 - witnessed: for each character who saw or heard something this hour, one short line in their own words of what they now remember (what they could know, not others' hidden thoughts).
 - moment: whether this hour deserves a picture. Only a few hours a day can have one (you're told how many are left today): save them for turning points, confrontations, discoveries, tender or terrible scenes, never routine. If so, describe the picture in one or two visual sentences (who, where, doing what, the light and mood; no names of real artists) and list the characters in it. Otherwise picture false, scene "" and no people.
@@ -249,7 +256,7 @@ export function narratorPrompt({ bible, state, tick, recent, decisions, worldRol
         return `- ${name}: dead${c.died?.at ? ` since ${c.died.at}` : ''}${cause ? ` (died of ${cause}: the body shows it to anyone who looks)` : ''}, at ${c.location}`;
       }
       const needs = state.needs.map((n) => `, ${n} ${c.needs[n]}`).join('');
-      return `- ${name}: ${c.status}, at ${c.location}${needs}; carries ${carriesText(c.holdings, foods)}; mood ${c.mood}; today: ${c.goals.today || '—'}`;
+      return `- ${name}: ${c.status}, at ${c.location}${needs}; carries ${carriesText(c.holdings, foods)}; mood ${c.mood}; today: ${c.goals.today || '—'}${wantsNow(bible, name, c)}`;
     })
     .join('\n');
   const minds = Object.entries(decisions).length
@@ -296,6 +303,13 @@ function recentText(recent) {
   }
   const full = late.map((t) => `### ${clockAt(t.n).label}: ${t.headline}\n${t.prose}`);
   return [lines.length ? `Earlier, in short:\n${lines.join('\n')}` : '', full.join('\n\n')].filter(Boolean).join('\n\n');
+}
+
+/** A long-term goal that is no longer the one in the bible (the narrator's system holds that one). */
+function wantsNow(bible, name, c) {
+  const first = bible?.characters.find((x) => x.name === name)?.goal ?? '';
+  const now = String(c.goals.long ?? '').trim();
+  return now && now !== first.trim() ? `; wants now (not what they began with): ${now}` : '';
 }
 
 /** How everyone feels about everyone, in a line each: only what isn't 0, strongest first. The referee should know who trusts whom. */

@@ -102,6 +102,8 @@ const Summaries = z.object({
 
 const Life = z.object({
   life: z.string().describe('Your life so far, in the first person: 4 to 8 sentences'),
+  goal: z.string().describe('Your long-term goal now, in one sentence: the same words as before if it still stands, a new one if you reached it, gave it up or it no longer makes sense'),
+  tomorrow: z.string().describe('What you mean to do tomorrow, in one sentence'),
 });
 
 const WorldMap = z.object({
@@ -230,12 +232,12 @@ export function claudeMinds({ apiKey, baseURL }) {
         effort: 'low',
       }),
     // Same system as the character's hours (so it's read from the cache), their own memories only.
-    recallLife: ({ bible, name, day, life, memories }) =>
+    recallLife: ({ bible, name, day, life, memories, goal }) =>
       call(client, {
         purpose: `life of ${name}, day ${day}`,
         model: CHARACTER_MODEL,
         system: characterSystem(bible, name, life),
-        prompt: lifePrompt({ day, life, memories }),
+        prompt: lifePrompt({ day, life, memories, goal }),
         format: FORMATS.life,
         effort: 'low',
       }),

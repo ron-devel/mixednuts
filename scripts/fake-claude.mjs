@@ -99,7 +99,13 @@ export async function defaultResponder({ kind, prompt, name }) {
   }
   if (kind === 'life') {
     const day = prompt.match(/^Day (\d+)/)?.[1] ?? '?';
-    return { life: `I am ${name}. By the end of day ${day} I had seen ${prompt.split('\n').filter((l) => l.startsWith('- ')).length} things worth remembering.` };
+    // The goal stands, unless the day's memories say it was reached ("I did it").
+    const goal = prompt.match(/your long-term goal has been: "(.*)" If it still stands/)?.[1] ?? '';
+    return {
+      life: `I am ${name}. By the end of day ${day} I had seen ${prompt.split('\n').filter((l) => l.startsWith('- ') && !/^- (goal|tomorrow):/.test(l)).length} things worth remembering.`,
+      goal: /I did it/.test(prompt) ? 'Keep what I have won.' : goal,
+      tomorrow: 'Carry on where I left off.',
+    };
   }
   if (kind === 'summaries') {
     return { summaries: [...prompt.matchAll(/^## Hour (\d+), .*?\): (.*)$/gm)].map((m) => ({ n: Number(m[1]), summary: `In short: ${m[2]}.` })) };

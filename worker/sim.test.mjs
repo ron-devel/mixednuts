@@ -529,13 +529,30 @@ test('memory: each character folds the day into a life so far, from their own me
     assert.match(system, /# Your life so far\nI came here with nothing\./);
     assert.match(prompt, /^Day 2 is over/);
     assert.match(prompt, /- Day 2, 09:00 \(morning\): Ada caught me\./);
-    return { life: 'I came here with nothing, and Ada caught me stealing.' };
+    assert.match(prompt, /your long-term goal has been: "Take her job\." If it still stands, give it again in the same words\. If you have reached it, given it up/);
+    return { life: 'I came here with nothing, and Ada caught me stealing.', goal: 'Get off this rock before she reports me.', tomorrow: 'Stay out of her way.' };
   };
-  const { record, result } = await claudeMinds({ apiKey: 'test', baseURL: fake.url }).recallLife({
-    bible, name: 'Tom', day: 2, life: state.characters.Tom.life, memories: ['Day 2, 09:00 (morning): Ada caught me.'],
+  const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
+  const { record, result } = await minds.recallLife({
+    bible, name: 'Tom', day: 2, life: state.characters.Tom.life, memories: ['Day 2, 09:00 (morning): Ada caught me.'], goal: state.characters.Tom.goals.long,
   });
   assert.equal(record.model, CHARACTER_MODEL);
   assert.match(result.life, /Ada caught me/);
+  assert.equal(result.goal, 'Get off this rock before she reports me.');
+
+  // The fake keeps a goal that stands and replaces one that was reached; the narrator is told of a goal that changed.
+  script = defaultResponder;
+  const kept = await minds.recallLife({ bible, name: 'Tom', day: 2, life: '', memories: ['Day 2, 09:00 (morning): Nothing.'], goal: 'Take her job.' });
+  assert.equal(kept.result.goal, 'Take her job.');
+  const won = await minds.recallLife({ bible, name: 'Tom', day: 2, life: '', memories: ['Day 2, 09:00 (morning): I did it.'], goal: 'Take her job.' });
+  assert.equal(won.result.goal, 'Keep what I have won.');
+  const ask = () => narratorPrompt({ bible, state, tick: 30, recent: [], decisions: {}, worldRoll: 10, notes: [] });
+  assert.doesNotMatch(ask(), /wants now/);
+  state.characters.Tom.goals.long = won.result.goal;
+  assert.match(ask(), /- Tom: [^\n]*; wants now \(not what they began with\): Keep what I have won\./);
+  assert.match(characterSystem(bible, 'Tom').join('\n'), /What you wanted when this story began: Take her job\./);
+  assert.match(perceptionPrompt({ bible, state, name: 'Tom', tick: 30 }), /# Your goals\nLong-term: Keep what I have won\./);
+  assert.match(narratorSystem(bible)[0], /Change "long" in the hour someone reaches their long-term goal/);
 });
 
 test('prompt caching: the world is one cached part shared by the whole cast, then each person and their life', async () => {
