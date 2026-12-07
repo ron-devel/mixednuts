@@ -316,7 +316,10 @@ function bubbleFor(name, { full }) {
     }
     b.append(buttons);
   }
-  b.addEventListener('click', (event) => event.stopPropagation());
+  b.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!full) pick(name); // a speech bubble opens the whole bubble
+  });
   return b;
 }
 
@@ -330,27 +333,66 @@ function drawBubbles() {
   placeBubbles();
 }
 
-/** Keeps each bubble above its person while the 3D camera turns and the map moves. */
+/**
+ * Keeps each bubble by its person while the 3D camera turns and the map moves. Each bubble takes the nearest
+ * free spot (above the head, then below, then to the sides) that covers no other bubble and no one's face; when
+ * the scene is too crowded for that, the spot that covers least.
+ */
+const HEAD = 52; // a face on the scene, roughly, in pixels
 function placeBubbles() {
   const layer = $('bubbles');
   const wrap = $('scene-wrap').getBoundingClientRect();
-  const placed = []; // boxes already placed: a bubble that would overlap one goes higher
-  // The picked person's bubble first (it is last in the layer), then the rest from left to right.
-  const order = [...layer.children].map((b) => ({ b, at: sceneMode === '3d' ? scene3d?.project(b.dataset.name) : SimViews.tokenAt(b.dataset.name) }));
+  const where = (name) => (sceneMode === '3d' ? scene3d?.project(name) : SimViews.tokenAt(name));
+  const local = (at) => at && { x: at.x - wrap.left, y: at.y - wrap.top };
+  // Faces to keep clear: just under where a bubble would point.
+  const taken = Object.keys(sceneView()?.state.characters ?? {})
+    .map((name) => local(where(name)))
+    .filter(Boolean)
+    .map((at) => ({ x: at.x - HEAD / 2, y: at.y + 4, w: HEAD, h: HEAD }));
+  const overlap = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  // The picked person's bubble first, then the rest from left to right.
+  const order = [...layer.children].map((b) => ({ b, at: local(where(b.dataset.name)) }));
   order.sort((p, q) => q.b.classList.contains('full') - p.b.classList.contains('full') || (p.at?.x ?? 0) - (q.at?.x ?? 0));
+  /** The nearest spot for a box of w × h pointing at `at`: score 0 when it covers nothing. */
+  const spotFor = (at, w, h) => {
+    const fit = (x, y) => ({ x: Math.min(Math.max(x, 4), wrap.width - w - 4), y: Math.min(Math.max(y, 4), wrap.height - h - 4), w, h });
+    let best = null;
+    for (let step = 0; step < 40; step++) {
+      const lift = step * 12;
+      for (const dx of [0, -0.65 * w, 0.65 * w]) {
+        for (const below of [false, true]) {
+          const y = below ? at.y + 8 + HEAD + lift : at.y - h - 8 - lift;
+          const box = fit(at.x - w / 2 + dx, y);
+          const covers = taken.reduce((sum, t) => sum + overlap(box, t), 0);
+          if (!covers && box.y === y) return { ...box, below, score: 0 };
+          // Pushed back by an edge: it would sit over its own person.
+          const score = covers + (box.y !== y ? w * h : 0) + lift + Math.abs(dx);
+          if (!best || score < best.score) best = { ...box, below, score };
+        }
+      }
+    }
+    return best;
+  };
   for (const { b, at } of order) {
     b.hidden = !at;
     if (!at) continue;
-    const [w, h] = [b.offsetWidth, b.offsetHeight];
-    const x = Math.min(Math.max(at.x - wrap.left - w / 2, 4), wrap.width - w - 4);
-    let y = at.y - wrap.top - h - 8;
-    for (const p of placed) if (x < p.x + p.w && p.x < x + w && y < p.y + p.h && p.y < y + h) y = p.y - h - 4;
-    // No room above: below the head instead, pointing up.
-    const below = y < 0;
-    if (below) y = Math.min(at.y - wrap.top + (sceneMode === '3d' ? 70 : 60), wrap.height - h - 4);
-    b.classList.toggle('below', below);
-    placed.push({ x, y, w, h });
-    b.style.transform = `translate(${x}px, ${y}px)`;
+    // Under the mouse (and showing all its words): it stays put.
+    if (b.matches(':hover') && b.box) {
+      taken.push({ ...b.box, w: b.offsetWidth, h: b.offsetHeight });
+      continue;
+    }
+    // A speech bubble with no clear spot shrinks to a small one ("…") that opens on hover or tap.
+    b.classList.remove('mini');
+    let spot = spotFor(at, b.offsetWidth, b.offsetHeight);
+    if (spot.score && !b.classList.contains('full')) {
+      b.classList.add('mini');
+      spot = spotFor(at, b.offsetWidth, b.offsetHeight);
+    }
+    taken.push(spot);
+    b.box = spot;
+    b.classList.toggle('below', spot.below);
+    b.style.setProperty('--tail', `${Math.min(Math.max(at.x - spot.x, 10), spot.w - 10)}px`);
+    b.style.transform = `translate(${spot.x}px, ${spot.y}px)`;
   }
 }
 (function follow() {

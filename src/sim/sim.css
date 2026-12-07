@@ -643,14 +643,32 @@ body.sim {
   z-index: 2;
 }
 .bubble:not(.full) {
-  max-width: 200px;
-  font-size: 0.78em;
+  max-width: 190px;
+  padding: 4px 9px;
+  font-size: 0.76em;
   z-index: 1;
+  cursor: pointer;
+}
+/* A speech bubble shows three lines; all of it on hover, on top. */
+.bubble:not(.full) .say {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  margin: 0;
+}
+.bubble:not(.full):hover {
+  z-index: 3;
+}
+.bubble:not(.full):hover .say {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
 }
 .bubble::after {
   content: '';
   position: absolute;
-  left: calc(50% - 7px);
+  left: calc(var(--tail, 50%) - 7px);
   bottom: -7px;
   border: 7px solid transparent;
   border-bottom: 0;
@@ -770,4 +788,23 @@ body.sim {
 .matrix .axis {
   stroke: color-mix(in srgb, var(--faint) 45%, transparent);
   stroke-width: 0.5;
+}
+
+/* A speech bubble with no room: just "…" until hovered or tapped. */
+.bubble.mini .say {
+  display: none;
+}
+.bubble.mini::before {
+  content: '“…”';
+}
+.bubble.mini:hover::before {
+  content: none;
+}
+.bubble.mini:hover .say {
+  display: block;
+  width: 170px;
+}
+.bubble.mini:not(:hover) {
+  padding: 1px 6px;
+  line-height: 1.2;
 }
