@@ -9,7 +9,7 @@ import { FULL_DAYS, bibleText, characterSystem, narratorPrompt, narratorSystem, 
 import { randomFrom } from './rng.js';
 import { applyEffects, eatAlongTheWay, initialState, match, passHour, trackedNeeds } from './rules.js';
 import { runHour } from './sim.js';
-import { salienceOf, voicesOf } from './timeline.js';
+import { changesOf, salienceOf, voicesOf } from './timeline.js';
 
 const NO_MOMENT = { picture: false, scene: '', people: [] };
 
@@ -159,6 +159,30 @@ test('summaries: the narrator writes one per hour and never mentions dice; older
   const { result } = await minds.summarize({ title: 'Two at the lighthouse', hours: [{ n: 3, clock: 'Day 1, 10:00 (morning)', headline: 'A storm', prose: 'Rain.' }, { n: 5, clock: 'Day 1, 12:00 (afternoon)', headline: 'Bread', prose: 'Tom eats.' }] });
   assert.deepEqual(result.summaries.map((x) => x.n), [3, 5]);
   assert.equal(fake.calls.at(-1).request.model, CHARACTER_MODEL, 'cheap: Haiku');
+});
+
+test('what changed in an hour: visible things for everyone, feelings and goals for admins only', () => {
+  const detail = {
+    applied: [
+      { type: 'move', character: 'Tom', target: 'the lamp room' },
+      { type: 'give', character: 'Ada', target: 'Tom', key: 'bread', amount: 1, text: 'stolen' },
+      { type: 'use', character: 'Tom', key: 'bread', amount: 1, text: 'eats along the way' },
+      { type: 'world', key: 'oil', amount: -2, text: 'a leak' },
+      { type: 'countdown', key: 'The relief boat', amount: 1, text: 'fog' },
+      { type: 'feeling', character: 'Ada', target: 'Tom', key: 'trust', amount: -3, text: 'caught him' },
+      { type: 'goal', character: 'Ada', key: 'today', text: 'Report Tom.' },
+      { type: 'drive', character: 'Tom', key: 'fear', amount: 0, text: 'nothing' },
+    ],
+    notes: ['Tom has died.'],
+  };
+  assert.deepEqual(changesOf(detail).map((c) => c.text), [
+    'Tom goes to the lamp room', 'Ada gives 1 × bread to Tom', 'Tom eats 1 × bread', 'Stores: oil -2 (a leak)', 'The relief boat: 1 day later (fog)', 'Tom has died.',
+  ]);
+  const all = changesOf(detail, { admin: true });
+  assert.ok(all.some((c) => c.kind === 'feeling' && c.text === 'Ada → Tom: trust -3 (caught him)'));
+  assert.ok(all.some((c) => c.text === "Ada's goal today: Report Tom."));
+  assert.equal(all.length, 8, 'a change of nothing is left out');
+  assert.deepEqual(changesOf(null), []);
 });
 
 test('the hour passes: hunger, starving, sleep at 23, waking at 6, countdowns at midnight, death', () => {

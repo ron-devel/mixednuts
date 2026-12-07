@@ -140,10 +140,13 @@ For a simulation budget of **$50 a month** (half the monthly credits), all estim
 
 ## The website
 
-- **Live view:** the latest tick's prose, a scene of the world (drawn in the browser), who is where.
-- **Characters:** click one to see their mind: private thoughts, intentions, memories. You see the plots before they happen.
-- **Chronicle:** chapters and ages, and the full archive to scroll back through.
-- **God panel:** interventions and the clock (login required).
+- **One screen (built, v29):** the scene and the hour's story side by side (stacked on a phone), so nothing needs scrolling to follow the world.
+  - **Head:** title, premise, then the stakes as chips: the clock coloured by the time of day, the time to the next hour, each deadline (orange in its last week) and the stores.
+  - **Cast strip:** everyone's portrait with first name and mood; marks for asleep, hungry or hurt, dead. Click one to **follow** them: their bubble opens, the timeline fades the hours that aren't theirs and offers "their hour before" and "their next hour".
+  - **The story panel** always shows the hour chosen on the timeline (the latest when watching now): headline, summary, picture, prose, then **Said this hour** (who said what, by place; admins also see thoughts and whispers) and **What changed** (moves, things changing hands, stores, deadlines, deaths; for admins also feelings, drives and goals). `changesOf` in `worker/timeline.js` makes that list from the hour's applied effects.
+  - **Tabs below:** Chronicle, People (cards, each with "in their own words" across the hours), Hour by hour (one folded line per hour), The world, and for admins Feelings and Gods and admin.
+- **Characters:** admins see minds: private thoughts, intentions, memories. Visitors see only what is said and done.
+- **God panel:** interventions and the clock (login required), with idea buttons that fill the form.
 
 ### The scene: a little diorama in three.js
 

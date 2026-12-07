@@ -28,6 +28,36 @@ export function voicesOf(detail, { admin = false } = {}) {
   return voices;
 }
 
+/**
+ * What changed in an hour, as short lines for the page: who went where, what changed hands, the stores, bodies
+ * and deadlines (anyone could see those); for admins also feelings, drives and goals, with the narrator's why.
+ * Each is { kind, text, who: [names] }, kind one of move, thing, world, body, feeling, mind, note.
+ */
+export function changesOf(detail, { admin = false } = {}) {
+  const out = [];
+  const signed = (n) => (n > 0 ? `+${n}` : String(n));
+  const why = (a) => (a.text ? ` (${a.text})` : '');
+  for (const a of detail?.applied ?? []) {
+    const n = Math.abs(Number(a.amount) || 0);
+    const who = [a.character, a.target].filter(Boolean);
+    const add = (kind, text, secret = false) => (!secret || admin) && out.push({ kind, text, who });
+    if (a.type === 'move') add('move', `${a.character} goes to ${a.target}`);
+    else if (a.type === 'give') add('thing', `${a.character} gives ${n} × ${a.key} to ${a.target}`);
+    else if (a.type === 'take') add('thing', `${a.character} takes ${n} × ${a.key} from the stores`);
+    else if (a.type === 'use') add('thing', `${a.character} ${a.text === 'eats along the way' ? 'eats' : 'uses'} ${n} × ${a.key}`);
+    else if (a.type === 'world' && a.amount) add('world', `Stores: ${a.key} ${signed(a.amount)}${why(a)}`);
+    else if (a.type === 'countdown' && a.amount) add('world', `${a.key}: ${n} day${n === 1 ? '' : 's'} ${a.amount > 0 ? 'later' : 'sooner'}${why(a)}`);
+    else if (a.type === 'need' && a.amount) add('body', `${a.character}: ${a.key} ${signed(a.amount)}${admin ? why(a) : ''}`);
+    else if (a.type === 'wake') add('body', `${a.character} wakes`);
+    else if (a.type === 'sleep') add('body', `${a.character} falls asleep`);
+    else if (a.type === 'feeling' && a.amount) add('feeling', `${a.character} → ${a.target}: ${a.key} ${signed(a.amount)}${why(a)}`, true);
+    else if (a.type === 'drive' && a.amount) add('mind', `${a.character}: ${a.key} ${signed(a.amount)}${why(a)}`, true);
+    else if (a.type === 'goal') add('mind', `${a.character}'s ${a.key === 'long' ? 'long-term goal' : 'goal today'}: ${a.text}`, true);
+  }
+  for (const note of detail?.notes ?? []) out.push({ kind: 'note', text: note, who: [] });
+  return out;
+}
+
 /** A snapshot for everyone: feelings are private. */
 export function publicSnapshot(snapshot) {
   if (!snapshot) return null;

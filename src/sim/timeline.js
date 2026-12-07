@@ -13,8 +13,10 @@ window.SimTimeline = (() => {
   const TURNING_POINTS = 8;
   const PLAY_MS = 900;
 
-  function create(root, { onSelect }) {
+  function create(root, { onSelect, onUnfollow }) {
     let rows = [];
+    let marker = null; // following someone: which hours are theirs
+    let markName = '';
     let viewing = null; // an hour's number, or null: now (live)
     let playing = null;
 
@@ -28,6 +30,7 @@ window.SimTimeline = (() => {
     const days = make('div', { class: 'tl-days' });
     const range = make('input', { type: 'range', class: 'tl-range', min: 1, max: 1, value: 1, 'aria-label': 'Hour of the world' });
     const points = make('div', { class: 'tl-points' });
+    const follow = make('p', { class: 'tl-follow', hidden: '' });
     const legend = make('p', { class: 'tl-legend' });
     legend.append(
       'Each bar is an hour, taller when more changed in it (feelings, belongings, goals, deadlines, deaths). ',
@@ -36,34 +39,34 @@ window.SimTimeline = (() => {
       make('span', { class: 'tl-key god' }),
       ' the gods stepped in. Drag across the bars, or Play, to watch it again.',
     );
-    root.replaceChildren(head, summary, bars, days, range, points, legend);
+    root.replaceChildren(head, summary, bars, days, range, follow, points, legend);
 
     const select = (n, { quiet = false } = {}) => {
       const last = rows.at(-1)?.n ?? 0;
       viewing = n == null || n >= last ? null : Math.max(rows[0]?.n ?? 1, n);
-      if (viewing == null && playing) stop();
+      if (viewing == null && playing) stopPlay();
       draw();
       if (!quiet) onSelect(viewing, rowOf(viewing));
     };
     const rowOf = (n) => (n == null ? null : rows.find((r) => r.n === n) ?? null);
-    const stop = () => {
+    const stopPlay = () => {
       clearInterval(playing);
       playing = null;
       play.textContent = 'Play';
     };
 
     play.addEventListener('click', () => {
-      if (playing) return stop();
+      if (playing) return stopPlay();
       if (viewing == null) select(rows[0]?.n ?? 1); // from the start
       play.textContent = 'Pause';
       playing = setInterval(() => select((viewing ?? rows.at(-1).n) + 1), PLAY_MS);
     });
     live.addEventListener('click', () => {
-      stop();
+      stopPlay();
       select(null);
     });
     range.addEventListener('input', () => {
-      stop();
+      stopPlay();
       select(Number(range.value));
     });
     const fromPointer = (event) => {
@@ -74,7 +77,7 @@ window.SimTimeline = (() => {
       return Math.round(first + share * (last - first));
     };
     bars.addEventListener('pointerdown', (event) => {
-      stop();
+      stopPlay();
       bars.setPointerCapture(event.pointerId);
       select(fromPointer(event));
     });
@@ -107,7 +110,7 @@ window.SimTimeline = (() => {
         ...rows.map((r) => {
           // Square root, so a quiet hour still shows next to a dramatic one.
           const h = r.salience > 0 ? 8 + 92 * Math.sqrt(r.salience / top) : 3;
-          const rect = make('svg:rect', { x: r.n - first + 0.1, y: 100 - h, width: 0.8, height: h, class: `${r.moment ? 'moment' : ''}${r.n === viewing ? ' on' : ''}` });
+          const rect = make('svg:rect', { x: r.n - first + 0.1, y: 100 - h, width: 0.8, height: h, class: `${r.moment ? 'moment' : ''}${r.n === viewing ? ' on' : ''}${marker && !marker(r) ? ' dim' : ''}` });
           rect.append(make('svg:title', {}, `${r.clock}: ${r.headline}${r.summary ? `\n${r.summary}` : ''}`));
           return rect;
         }),
@@ -138,12 +141,31 @@ window.SimTimeline = (() => {
       label.textContent = viewing == null ? `Now · ${shown.clock} · ${shown.headline}` : `${shown.clock} · ${shown.headline}`;
       summary.textContent = shown.summary ?? '';
       live.disabled = viewing == null;
+      follow.hidden = !marker;
+      if (marker) {
+        const theirs = rows.filter(marker);
+        const stop = make('button', { type: 'button' }, 'Stop following');
+        stop.addEventListener('click', () => onUnfollow?.());
+        const jump = (label, r) => {
+          const b = make('button', { type: 'button' }, label);
+          b.disabled = !r;
+          b.addEventListener('click', () => (stopPlay(), select(r.n)));
+          return b;
+        };
+        const at = viewing ?? last;
+        follow.replaceChildren(
+          `Following ${markName}: ${theirs.length} of ${rows.length} hours are theirs (the others are faded). `,
+          jump('‹ Their hour before', theirs.filter((r) => r.n < at).at(-1)),
+          jump('Their next hour ›', theirs.find((r) => r.n > at)),
+          stop,
+        );
+      }
       points.replaceChildren(
         make('span', { class: 'tl-points-label' }, 'Turning points:'),
         ...turningPoints().map((r) => {
           const b = make('button', { type: 'button', class: r.n === viewing ? 'on' : '', title: r.summary ?? '' }, `${r.clock.replace(/ \(.*\)/, '')} · ${r.headline}`);
           b.addEventListener('click', () => {
-            stop();
+            stopPlay();
             select(r.n);
           });
           return b;
@@ -169,6 +191,17 @@ window.SimTimeline = (() => {
       },
       get viewing() {
         return viewing;
+      },
+      get playing() {
+        return Boolean(playing);
+      },
+      /** Every hour known (for threads and counts). */
+      rows: () => rows,
+      /** Follow someone: `fn(row)` says which hours are theirs (null: nobody). */
+      mark(fn, name = '') {
+        marker = fn;
+        markName = name;
+        draw();
       },
       rowOf,
       select,

@@ -21,7 +21,7 @@ body.sim {
   color: var(--faint);
 }
 .sim main {
-  max-width: 720px;
+  max-width: 1240px;
   margin: 0 auto;
   padding: 8px 16px 64px;
   text-align: left;
@@ -67,7 +67,7 @@ body.sim {
   padding: 0;
 }
 .ticks li {
-  padding: 12px 0 16px;
+  padding: 8px 0;
   border-bottom: 1px solid color-mix(in srgb, var(--faint) 25%, transparent);
 }
 .ticks li.new {
@@ -126,7 +126,7 @@ body.sim {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 10px;
 }
 .card {
@@ -223,12 +223,16 @@ body.sim {
   color: var(--faint);
 }
 .card .portrait {
-  width: 100%;
-  aspect-ratio: 1;
+  float: left;
+  width: 72px;
+  height: 72px;
   object-fit: cover;
-  border-radius: 6px;
-  margin-bottom: 6px;
-  display: block;
+  border-radius: 8px;
+  margin: 0 10px 6px 0;
+}
+.card .need,
+.card details {
+  clear: both;
 }
 .ticks .moment {
   width: 100%;
@@ -592,23 +596,6 @@ body.sim {
   border-color: var(--stage);
   color: var(--stage);
 }
-.hour-view {
-  margin: 10px 0;
-  padding: 10px 14px;
-  border-left: 3px solid var(--stage);
-  background: color-mix(in srgb, var(--faint) 8%, transparent);
-  border-radius: 0 6px 6px 0;
-}
-.hour-view h3 {
-  margin: 0.1em 0 0.3em;
-}
-.hour-view img.moment {
-  width: 100%;
-  max-height: 320px;
-  object-fit: cover;
-  border-radius: 6px;
-}
-
 /* The gods' marks on the timeline. */
 .tl-bars rect.god {
   fill: #8b5cf6;
@@ -836,4 +823,543 @@ body.sim {
 }
 .tl-key.god {
   background: #8b5cf6;
+}
+
+/* ---- The stage: the world's state, everyone's faces, the scene with its timeline, and the hour's story. ---- */
+.world-head {
+  padding: 4px 0 10px;
+}
+.sim h1 {
+  font-size: clamp(1.6em, 3.2vw, 2.4em);
+  line-height: 1.15;
+}
+.premise {
+  max-width: 62em;
+  margin: 0.3em 0 0.8em;
+  color: var(--faint);
+}
+.reading {
+  max-width: 760px;
+}
+
+.hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--faint) 30%, transparent);
+  background: color-mix(in srgb, var(--faint) 7%, transparent);
+  font-size: 0.82em;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.chip strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.chip.clock {
+  color: var(--text);
+  border-color: transparent;
+}
+.chip.clock.night {
+  background: #1e2a4a;
+  color: #dbe4ff;
+}
+.chip.clock.night strong {
+  color: #fff;
+}
+.chip.clock.dawn {
+  background: #ffe1c2;
+  color: #5a3210;
+}
+.chip.clock.day {
+  background: #cfe6ff;
+  color: #12344f;
+}
+.chip.clock.dusk {
+  background: #f6c9b6;
+  color: #55231a;
+}
+.chip.clock.dawn strong,
+.chip.clock.day strong,
+.chip.clock.dusk strong {
+  color: inherit;
+}
+.chip.next {
+  position: relative;
+  overflow: hidden;
+}
+.chip .next-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: var(--done, 0%);
+  background: var(--stage);
+  transition: width 1s linear;
+}
+.chip.back {
+  font: inherit;
+  font-size: 0.82em;
+  cursor: pointer;
+  color: var(--stage);
+  border-color: var(--stage);
+}
+.chip.deadline strong {
+  color: var(--stage);
+}
+.chip.deadline.urgent {
+  border-color: var(--stage);
+  background: color-mix(in srgb, var(--stage) 14%, transparent);
+  color: var(--text);
+}
+
+.cast-strip {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 6px 0 8px;
+}
+.cast-one {
+  flex: 0 0 auto;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  width: 78px;
+  padding: 6px 2px 4px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.cast-one:hover {
+  background: color-mix(in srgb, var(--faint) 10%, transparent);
+}
+.cast-one.on {
+  border-color: var(--stage);
+  background: color-mix(in srgb, var(--stage) 10%, transparent);
+}
+.face-wrap {
+  position: relative;
+  display: block;
+  width: 46px;
+  height: 46px;
+}
+.face {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.face.initials {
+  display: grid;
+  place-items: center;
+  background: var(--faint);
+  color: var(--bg);
+  font-size: 0.8em;
+  font-weight: 600;
+}
+.cast-one.asleep .face,
+.cast-one.dead .face {
+  filter: grayscale(0.8);
+  opacity: 0.6;
+}
+.face-wrap .mark {
+  position: absolute;
+  right: -4px;
+  bottom: -2px;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--bg);
+  color: var(--faint);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--faint) 40%, transparent);
+}
+.face-wrap .mark.warn {
+  background: #c8553d;
+  color: #fff;
+  box-shadow: none;
+}
+.cast-name {
+  font-size: 0.8em;
+  font-weight: 600;
+}
+.cast-mood {
+  font-size: 0.7em;
+  color: var(--faint);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theatre {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.theatre .scene-switch {
+  margin-top: 0;
+}
+.story {
+  position: relative;
+  min-height: 420px;
+}
+.hour-view {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  padding: 12px 16px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--faint) 8%, transparent);
+  border-top: 3px solid var(--stage);
+}
+@media (max-width: 980px) {
+  .theatre {
+    grid-template-columns: 1fr;
+  }
+  .story {
+    min-height: 0;
+  }
+  .hour-view {
+    position: static;
+  }
+}
+.hour-view.fresh {
+  animation: arrive 1.6s ease-out;
+}
+.hour-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hour-nav .when {
+  font-size: 0.8em;
+  color: var(--faint);
+}
+.hour-nav button {
+  font: inherit;
+  line-height: 1;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--faint) 45%, transparent);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.hour-nav button:last-child {
+  margin-left: auto;
+}
+.hour-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.badge {
+  font-size: 0.7em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--faint) 18%, transparent);
+  color: var(--faint);
+}
+.badge.live {
+  background: var(--stage);
+  color: #fff;
+}
+.hour-view h2 {
+  margin: 0.35em 0 0.2em;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.45em;
+  line-height: 1.2;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+}
+.hour-view h3 {
+  margin: 1.1em 0 0.4em;
+  font-size: 0.75em;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+.hour-view .summary {
+  margin: 0 0 0.7em;
+}
+.hour-view img.moment {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 8px;
+  display: block;
+  margin-bottom: 0.7em;
+}
+.prose p {
+  margin: 0 0 0.75em;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.04em;
+  line-height: 1.6;
+}
+.said-place {
+  margin: 0.6em 0 0.15em;
+  font-size: 0.75em;
+  color: var(--faint);
+}
+.said .line {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  margin: 0 -6px;
+  font: inherit;
+  font-size: 0.9em;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.said .line:hover,
+.said .line.on {
+  background: color-mix(in srgb, var(--stage) 10%, transparent);
+}
+.said .line .face {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  font-size: 0.65em;
+}
+.said .thinks {
+  display: block;
+  font-style: italic;
+  color: var(--faint);
+}
+.said .thinks::before {
+  content: '(thinks) ';
+  font-style: normal;
+}
+.said .secret {
+  display: block;
+}
+.changes {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.change {
+  font-size: 0.78em;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--faint) 12%, transparent);
+  border-left: 3px solid var(--faint);
+}
+.change.move {
+  border-left-color: #257de0;
+}
+.change.thing {
+  border-left-color: #00a888;
+}
+.change.world,
+.change.note {
+  border-left-color: var(--stage);
+}
+.change.body {
+  border-left-color: #c8553d;
+}
+.change.feeling {
+  border-left-color: #e24d8b;
+}
+.change.mind {
+  border-left-color: #d28e05;
+}
+.change.god {
+  border-left-color: #8b5cf6;
+}
+
+/* Following someone on the timeline. */
+.tl-bars rect.dim {
+  opacity: 0.22;
+}
+.tl-follow {
+  margin: 6px 0 0;
+  font-size: 0.8em;
+  color: var(--stage);
+}
+.tl-follow button {
+  margin-left: 4px;
+}
+
+/* Tabs for the rest of the page. */
+.tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  margin: 28px 0 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--faint) 30%, transparent);
+}
+.tabs button {
+  flex: 0 0 auto;
+  font: inherit;
+  font-size: 0.9em;
+  padding: 8px 14px;
+  color: var(--faint);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.tabs button[aria-pressed='true'] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--stage);
+}
+.sim main > section[data-panel] > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.sim main > section[data-panel] {
+  padding-top: 14px;
+}
+.sim main > section.admin[data-panel] {
+  margin-top: 14px;
+}
+
+/* The list of hours: a line each, the whole hour when opened. */
+.ticks details > summary {
+  display: grid;
+  grid-template-columns: 9.5em 1fr;
+  gap: 2px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 1em;
+  color: var(--text);
+}
+.ticks details > summary::-webkit-details-marker {
+  display: none;
+}
+.ticks .when {
+  grid-row: span 2;
+  padding-top: 0.2em;
+}
+.ticks .tick-title {
+  font-family: Georgia, 'Times New Roman', serif;
+  font-weight: 600;
+}
+.ticks .tick-gist {
+  grid-column: 2;
+  font-size: 0.88em;
+  color: var(--faint);
+}
+.ticks li.night {
+  opacity: 0.55;
+}
+.ticks details[open] > summary {
+  margin-bottom: 8px;
+}
+.ticks details[open] > summary .tick-gist {
+  color: var(--text);
+  font-weight: 600;
+}
+.ticks details > p,
+.ticks details > img,
+.ticks details > button,
+.ticks details > details {
+  margin-left: calc(9.5em + 12px);
+}
+@media (max-width: 560px) {
+  .ticks details > summary {
+    grid-template-columns: 1fr;
+  }
+  .ticks .tick-gist {
+    grid-column: 1;
+  }
+  .ticks details > p,
+  .ticks details > img,
+  .ticks details > button,
+  .ticks details > details {
+    margin-left: 0;
+  }
+}
+button.link {
+  font: inherit;
+  font-size: 0.85em;
+  padding: 0;
+  color: var(--stage);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.thread {
+  list-style: none;
+  padding: 0 !important;
+}
+.thread li {
+  margin: 0.35em 0;
+}
+.god-ideas button {
+  font: inherit;
+  font-size: 1em;
+  margin: 2px 2px 2px 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid #8b5cf6;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* Small fixes for the new layout. */
+.cards {
+  align-items: start;
+}
+.ticks details > img.moment {
+  width: min(520px, calc(100% - 9.5em - 12px));
+  margin-left: calc(9.5em + 12px);
+}
+@media (max-width: 980px) {
+  .theatre {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .ticks details > img.moment {
+    width: 100%;
+    margin-left: 0;
+  }
+  /* On a phone the scene comes first: the premise in three lines (tap for all), the world's state in one row. */
+  .premise:not(.open) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .hud {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .hud .chip {
+    flex: 0 0 auto;
+  }
 }

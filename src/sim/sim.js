@@ -58,15 +58,29 @@ function hourDetail(detail) {
   return details('Inside this hour', ...parts);
 }
 
+/** An hour in the list: its gist at a glance, the whole story when opened. */
 function tickItem(tick, isNew = false) {
   const li = el('li', null, isNew ? 'new' : '');
   li.dataset.n = tick.n;
-  li.append(el('div', `${tick.clock}${state?.me?.admin ? ` · world dice ${tick.roll}/20` : ''}`, 'when'), el('h3', tick.headline));
-  if (tick.summary) li.append(el('p', tick.summary, 'summary'));
+  const night = tick.headline === 'The night passes';
+  if (night) li.classList.add('night');
   const moment = state?.pictures?.moment?.[tick.n];
-  if (moment) li.append(pictureOf(moment, tick.headline, 'moment'));
-  for (const paragraph of String(tick.prose).split(/\n\s*\n/)) li.append(el('p', paragraph.trim()));
-  if (tick.detail) li.append(hourDetail(tick.detail));
+  const head = el('summary');
+  head.append(el('span', tick.clock, 'when'), el('span', `${moment ? '◆ ' : ''}${tick.headline}`, 'tick-title'));
+  if (tick.summary && !night) head.append(el('span', tick.summary, 'tick-gist'));
+  const body = el('details');
+  body.append(head);
+  if (moment) body.append(pictureOf(moment, tick.headline, 'moment'));
+  for (const paragraph of String(tick.prose).split(/\n\s*\n/)) body.append(el('p', paragraph.trim()));
+  const see = el('button', 'See this hour on the scene', 'link');
+  see.type = 'button';
+  see.addEventListener('click', () => {
+    timeline.select(tick.n);
+    document.querySelector('.theatre').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  body.append(see);
+  if (tick.detail) body.append(hourDetail(tick.detail));
+  li.append(body);
   return li;
 }
 
@@ -94,7 +108,7 @@ function pictureOf(id, alt, className) {
 /** The chronicle: one short post per world day, newest first, with that day's pictures. */
 function renderChronicle(view) {
   const entries = view.chronicle ?? [];
-  $('chronicle-section').hidden = !entries.length;
+  tabAvailable('chronicle', entries.length > 0);
   $('chronicle').replaceChildren(
     ...entries.map((entry) => {
       const article = el('article');
@@ -115,6 +129,24 @@ function card(name, c, sheet, admin, portrait) {
   div.append(el('h3', name), el('div', `${sheet?.role ?? ''} · ${c.status === 'awake' ? c.mood : c.status}`, 'small'));
   div.append(el('div', `at ${c.location}`), el('div', `carries ${amounts(c.holdings)}`, 'small'));
   for (const [need, value] of Object.entries(c.needs ?? {})) div.append(needBar(need, value));
+  // Their thread through the story: every hour they spoke, newest first; a click goes to that hour.
+  const spoke = timeline.rows().filter((r) => r.voices?.[name]?.say).reverse();
+  if (spoke.length) {
+    const lines = el('ul', null, 'thread small');
+    for (const r of spoke.slice(0, 40)) {
+      const li = el('li');
+      const go = el('button', r.clock.replace(/ \(.*\)/, ''), 'link');
+      go.type = 'button';
+      go.addEventListener('click', () => {
+        timeline.select(r.n);
+        pick(name, true);
+        document.querySelector('.theatre').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+      li.append(go, ` “${r.voices[name].say}”`);
+      lines.append(li);
+    }
+    div.append(details(`In their own words (${spoke.length})`, lines));
+  }
   if (!admin) return div;
 
   const mind = [];
@@ -131,15 +163,15 @@ function card(name, c, sheet, admin, portrait) {
   if (feelings.length) mind.push(list(feelings, 'small'));
   if (c.life) mind.push(el('p', `Life so far: ${c.life}`, 'small'));
   if (c.memories.length) mind.push(details(`Remembers lately (${c.memories.length})`, list([...c.memories].reverse(), 'small')));
-  div.append(details('Mind', ...mind));
+  const mindBox = details('Mind', ...mind);
+  mindBox.className = 'mind';
+  div.append(mindBox);
   return div;
 }
 
 function renderPeople(view) {
   const { state: world, bible } = view;
   if (!world) return;
-  const deadlines = (world.countdowns ?? []).map((cd) => `${cd.name}: ${cd.days} day${cd.days === 1 ? '' : 's'}`);
-  $('stores').textContent = [`In common stores: ${amounts(world.stock)}`, ...deadlines].join(' · ');
   $('cards').replaceChildren(
     ...Object.entries(world.characters).map(([name, c]) =>
       card(name, c, bible.characters.find((x) => x.name === name), view.me.admin, view.pictures?.portrait?.[name]),
@@ -177,7 +209,7 @@ function showStatus(status) {
 function render(view) {
   state = view;
   const { bible } = view;
-  $('admin').hidden = !view.me.admin;
+  tabAvailable('admin', view.me.admin);
   if (!bible) {
     $('title').textContent = 'A world is being written…';
     showStatus(view.status);
@@ -186,6 +218,7 @@ function render(view) {
   document.title = `${bible.title} · ${document.title.replace(/^.*· /, '')}`;
   $('title').textContent = bible.title;
   $('premise').textContent = bible.premise;
+  $('setting').textContent = [bible.setting, bible.tone].filter(Boolean).join(' ');
   $('places').replaceChildren(...bible.places.map((p) => el('li', `${p.name}: ${p.description}`)));
   const placePictures = bible.places.filter((p) => view.pictures?.place?.[p.name]);
   $('place-pictures').replaceChildren(
@@ -228,6 +261,7 @@ const timeline = SimTimeline.create($('timeline'), {
     renderScene();
     showHour(n);
   },
+  onUnfollow: () => pick(null),
 });
 let timelineWorld = null;
 let feelingsMode = localStorage.getItem('feelings') ?? 'web';
@@ -255,8 +289,10 @@ function renderScene() {
   if (!view) return;
   const clock = timeline.rowOf(timeline.viewing)?.clock ?? state.ticks?.[0]?.clock;
   SimViews.map($('map'), view, pick);
+  renderHud(view, clock);
+  renderCast(view);
   const feelings = view.me.admin && Object.values(view.state.characters).some((c) => c.feelings);
-  $('web-section').hidden = !feelings;
+  tabAvailable('feelings', feelings);
   if (feelings) {
     SimViews.web($('web'), $('web-list'), $('web-legend'), view);
     SimViews.matrix($('matrix'), view);
@@ -273,8 +309,11 @@ function renderScene() {
 // they thought, tried and were whispered); "Voices" shows everyone who spoke.
 let picked = null;
 let voicesOn = localStorage.getItem('voices') === 'on';
-function pick(name) {
-  picked = name && name !== picked ? name : null;
+function pick(name, keep = false) {
+  picked = name && (keep || name !== picked) ? name : null;
+  // Following someone: the timeline lights up the hours they spoke or something happened to them.
+  timeline.mark(picked ? (r) => Boolean(r.voices?.[picked]) || (r.changes ?? []).some((c) => c.who.includes(picked)) : null, picked);
+  renderCast(sceneView());
   drawBubbles();
 }
 /** The hour shown: its row on the timeline (the latest when watching now). */
@@ -329,7 +368,7 @@ function drawBubbles() {
   const view = sceneView();
   if (!view) return layer.replaceChildren();
   if (picked && !view.state.characters[picked]) picked = null;
-  const speakers = voicesOn ? Object.keys(shownRow()?.voices ?? {}).filter((n) => n !== picked && shownRow().voices[n].say) : [];
+  const speakers = voicesOn || timeline.playing ? Object.keys(shownRow()?.voices ?? {}).filter((n) => n !== picked && shownRow().voices[n].say) : [];
   layer.replaceChildren(...[...speakers.map((n) => bubbleFor(n, { full: false })), picked && bubbleFor(picked, { full: true })].filter(Boolean));
   placeBubbles();
 }
@@ -422,32 +461,200 @@ async function followTimeline(view) {
     // The timeline comes with the next hour.
   }
   renderScene();
+  showHour(timeline.viewing);
+  if (view.state) renderPeople(view); // the cards' threads come from the timeline
 }
 
-/** The chosen hour, as told (and its workings, for admins). */
+// The story panel: the hour being looked at (the latest, when watching now): its gist, picture and prose, what
+// everyone said, and what changed. Prose comes with the page for recent hours and is fetched for older ones.
+const hours = new Map(); // n -> the hour as told
+let shownHour = null;
 async function showHour(n) {
   const box = $('hour-view');
-  if (n == null) {
-    box.hidden = true;
+  const row = timeline.rowOf(n) ?? timeline.rowOf(timeline.last);
+  if (!row) {
+    box.replaceChildren(el('p', 'The first hour has not been told yet.', 'small'));
     return;
   }
+  const live = n == null;
+  const fresh = live && shownHour != null && row.n > shownHour;
+  shownHour = row.n;
+  const told = hours.get(row.n) ?? state?.ticks?.find((t) => t.n === row.n);
+  drawHour(row, told, live);
+  if (fresh) {
+    box.classList.remove('fresh');
+    void box.offsetWidth;
+    box.classList.add('fresh');
+  }
+  if (told) return;
   try {
-    const hour = await api(`${ADMIN ? '/admin' : ''}/api/world/hours/${n}`);
-    if (timeline.viewing !== n) return;
-    const row = timeline.rowOf(n);
-    box.replaceChildren(el('div', hour.clock, 'when'), el('h3', hour.headline));
-    if (hour.summary) box.append(el('p', hour.summary, 'summary'));
-    if (row?.moment) box.append(pictureOf(row.moment, hour.headline, 'moment'));
-    for (const paragraph of String(hour.prose).split(/\n\s*\n/)) box.append(el('p', paragraph.trim()));
-    const events = (row?.gods ?? []).filter((g) => g.kind === 'event');
-    if (events.length && !hour.detail) box.append(el('p', `Sent by the gods: ${events.map((g) => g.text).join(' ')}`, 'small gods'));
-    if (hour.detail) box.append(hourDetail(hour.detail));
-    if (!row?.snapshot) box.append(el('p', 'No record of where everyone was in this hour: the scene shows now.', 'small'));
-    box.hidden = false;
+    const hour = await api(`${ADMIN ? '/admin' : ''}/api/world/hours/${row.n}`);
+    hours.set(row.n, hour);
+    if (shownHour === row.n) drawHour(row, hour, live);
   } catch {
-    box.hidden = true;
+    // The gist stays; the prose comes when the connection does.
   }
 }
+
+function drawHour(row, told, live) {
+  const box = $('hour-view');
+  const nav = el('div', null, 'hour-nav');
+  const step = (label, to, title) => {
+    const b = el('button', label);
+    b.type = 'button';
+    b.title = title;
+    b.disabled = to < 1 || to > timeline.last;
+    b.addEventListener('click', () => timeline.select(to));
+    return b;
+  };
+  nav.append(step('‹', row.n - 1, 'The hour before'), el('span', `${row.clock}`, 'when'), el('span', live ? 'Now' : `Hour ${row.n} of ${timeline.last}`, live ? 'badge live' : 'badge'), step('›', row.n + 1, 'The hour after'));
+  const parts = [nav, el('h2', row.headline)];
+  if (row.summary) parts.push(el('p', row.summary, 'summary'));
+  if (row.moment) parts.push(pictureOf(row.moment, row.headline, 'moment'));
+  const prose = el('div', null, 'prose');
+  if (told) for (const paragraph of String(told.prose).split(/\n\s*\n/)) prose.append(el('p', paragraph.trim()));
+  else prose.append(el('p', '…', 'small'));
+  parts.push(prose);
+
+  // What was said, place by place (where each speaker was when the hour ended).
+  const voices = Object.entries(row.voices ?? {}).filter(([, v]) => v.say || v.thought);
+  if (voices.length) {
+    const byPlace = {};
+    for (const [name, v] of voices) (byPlace[row.snapshot?.characters?.[name]?.location ?? ''] ??= []).push([name, v]);
+    const said = el('div', null, 'said');
+    said.append(el('h3', state.me.admin ? 'Said and thought' : 'Said this hour'));
+    for (const [place, people] of Object.entries(byPlace)) {
+      if (place) said.append(el('div', place, 'said-place'));
+      for (const [name, v] of people) {
+        const line = el('button', null, `line${name === picked ? ' on' : ''}`);
+        line.type = 'button';
+        line.title = `Follow ${name}`;
+        line.addEventListener('click', () => pick(name));
+        const portrait = state.pictures?.portrait?.[name];
+        line.append(portrait ? pictureOf(portrait, '', 'face') : el('span', initialsOf(name), 'face initials'));
+        const words = el('span', null, 'words');
+        words.append(el('strong', name.replace(/^Dr\.? /, '').split(/\s+/)[0]));
+        if (v.say) words.append(` “${v.say}”`);
+        if (v.thought) words.append(el('span', v.thought, 'thinks'));
+        if (v.whisper) words.append(el('span', `Whispered: ${v.whisper}`, 'secret small'));
+        line.append(words);
+        said.append(line);
+      }
+    }
+    parts.push(said);
+  }
+
+  const changes = [...(row.changes ?? []), ...(row.gods ?? []).filter((g) => g.kind === 'event').map((g) => ({ kind: 'god', text: `The gods: ${g.text}` }))];
+  if (changes.length) {
+    const list = el('ul', null, 'changes');
+    list.append(...changes.map((c) => el('li', c.text, `change ${c.kind}`)));
+    parts.push(el('h3', 'What changed'), list);
+  }
+  if (told?.detail) parts.push(hourDetail(told.detail));
+  if (!row.snapshot) parts.push(el('p', 'No record of where everyone was in this hour: the scene shows now.', 'small'));
+  box.replaceChildren(...parts);
+  box.scrollTop = 0;
+}
+const initialsOf = (name) =>
+  name
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+// The state of the world at a glance: the clock, the next hour, the deadlines and the common stores (as they
+// were, when looking back).
+function renderHud(view, clock) {
+  const hud = $('hud');
+  const chip = (className, ...children) => {
+    const c = el('div', null, `chip ${className}`);
+    c.append(...children);
+    return c;
+  };
+  const hour = hourOf(clock);
+  const sky = hour < 6 || hour >= 21 ? 'night' : hour < 9 ? 'dawn' : hour < 18 ? 'day' : 'dusk';
+  document.body.dataset.sky = sky;
+  const [day, time] = String(clock ?? '').replace(/ \(.*\)/, '').split(', ');
+  const chips = [chip(`clock ${sky}`, el('span', sky === 'night' ? '☾' : '☀', 'glyph'), el('strong', day ?? ''), el('span', `${time ?? ''} · ${sky}`))];
+  if (timeline.viewing != null) {
+    const back = el('button', 'Looking back · return to now', 'chip back');
+    back.type = 'button';
+    back.addEventListener('click', () => timeline.select(null));
+    chips.push(back);
+  } else if (view.status?.state === 'running' && view.status.nextTickAt) {
+    const next = chip('next', el('span', '', 'next-label'), el('span', null, 'next-bar'));
+    next.id = 'next-hour';
+    chips.push(next);
+  } else if (view.status) chips.push(chip('next', el('span', 'Paused')));
+  for (const cd of view.state.countdowns ?? []) {
+    const c = chip(`deadline${cd.days <= 7 ? ' urgent' : ''}`, el('strong', `${cd.days} day${cd.days === 1 ? '' : 's'}`), el('span', cd.name));
+    c.title = view.bible.countdowns?.find((x) => x.name === cd.name)?.description ?? '';
+    chips.push(c);
+  }
+  for (const [what, n] of Object.entries(view.state.stock ?? {})) {
+    const c = chip('store', el('strong', String(n)), el('span', what));
+    c.title = `In the common stores: ${n} ${what}`;
+    chips.push(c);
+  }
+  hud.replaceChildren(...chips);
+  tickNextHour();
+}
+/** The countdown to the next hour, once a second. */
+function tickNextHour() {
+  const chip = $('next-hour');
+  const status = state?.status;
+  if (!chip || !status?.nextTickAt) return;
+  const left = Math.max(0, new Date(status.nextTickAt) - Date.now());
+  const whole = (status.tickMinutes ?? 1) * 60_000;
+  chip.querySelector('.next-label').textContent = left ? `Next hour in ${inMinutes(status.nextTickAt)}` : 'The next hour is being told…';
+  chip.querySelector('.next-bar').style.setProperty('--done', `${Math.min(100, Math.max(0, 100 - (100 * left) / whole))}%`);
+}
+
+// Everyone at a glance, above the scene: a face, a mood, and a mark when they sleep or suffer. A click follows
+// them: their bubble on the scene, their hours lit on the timeline.
+function renderCast(view) {
+  if (!view) return;
+  $('cast-strip').replaceChildren(
+    ...Object.entries(view.state.characters).map(([name, c]) => {
+      const b = el('button', null, `cast-one ${c.status}${name === picked ? ' on' : ''}`);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', String(name === picked));
+      const portrait = view.pictures?.portrait?.[name];
+      const face = el('span', null, 'face-wrap');
+      face.append(portrait ? pictureOf(portrait, '', 'face') : el('span', initialsOf(name), 'face initials'));
+      const hungry = (c.needs?.hunger ?? 0) >= 70;
+      const hurt = (c.needs?.health ?? 100) <= 50;
+      const mark = c.status === 'dead' ? '✝' : c.status === 'asleep' ? 'z' : hurt ? '!' : hungry ? '!' : '';
+      if (mark) face.append(el('span', mark, `mark${hurt || hungry ? ' warn' : ''}`));
+      b.append(face, el('span', name.replace(/^Dr\.? /, '').split(/\s+/)[0], 'cast-name'), el('span', c.status === 'awake' ? c.mood : c.status, 'cast-mood'));
+      b.title = [`${name}`, c.status === 'awake' ? c.mood : c.status, `at ${c.location}`, hurt ? 'in poor health' : '', hungry ? 'very hungry' : ''].filter(Boolean).join(' · ');
+      b.addEventListener('click', () => pick(name));
+      return b;
+    }),
+  );
+}
+
+// The rest of the page in tabs: the chronicle, the people, the hours, the world, and for admins feelings and the
+// gods' panel.
+let tab = null;
+function showTab(name) {
+  tab = name;
+  for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed', String(b.dataset.tab === name));
+  for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== name;
+}
+/** A tab that has nothing to show (or isn't for this visitor) is left out. */
+function tabAvailable(name, available) {
+  const button = document.querySelector(`[data-tab="${name}"]`);
+  button.hidden = !available;
+  if (!available && tab === name) tab = null;
+  if (tab == null || document.querySelector(`[data-tab="${tab}"]`).hidden) {
+    const first = [...document.querySelectorAll('[data-tab]')].find((b) => !b.hidden && b.dataset.tab === 'chronicle') ?? document.querySelector('[data-tab="hours"]');
+    showTab(first.dataset.tab);
+  } else if (tab === name) showTab(name);
+}
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$('premise').addEventListener('click', () => $('premise').classList.toggle('open'));
 
 async function setScene(mode) {
   sceneMode = mode;
@@ -481,10 +688,11 @@ document.querySelectorAll('[data-scene]').forEach((b) => b.addEventListener('cli
 
 /** From the map: brings a person's card into view (and their mind, for admins). */
 function showCard(name) {
+  showTab('people');
   const card = [...document.querySelectorAll('#cards .card')].find((c) => c.dataset.name === name);
   if (!card) return;
   card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  const mind = card.querySelector('details');
+  const mind = card.querySelector('details.mind') ?? card.querySelector('details');
   if (mind) mind.open = true;
   card.classList.remove('picked');
   void card.offsetWidth;
@@ -531,9 +739,10 @@ function godForm() {
   $('god-help').textContent = GOD_HELP[kind][1];
 }
 function godAim(kind, target) {
+  showTab('admin');
   $('god-kind').value = kind;
   godForm();
-  $('god-target').value = target;
+  if (target) $('god-target').value = target;
   $('god-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
   $('god-text').focus({ preventScroll: true });
 }
@@ -554,6 +763,32 @@ function renderGods(view) {
     }),
   );
 }
+// Starters for the gods: the narrator fits them to the world. A click fills the form; edit before sending.
+const GOD_IDEAS = [
+  ['A stranger', 'event', 'Someone nobody here has seen before turns up, and claims to know one of them.'],
+  ['A secret slips', 'event', "By accident, one person's secret is overheard by exactly the wrong person."],
+  ['A windfall', 'event', 'Something valuable turns up, and two people see it at the same moment.'],
+  ['Lights out', 'event', 'For this hour the light fails (or whatever people here rely on), and nobody can see who does what.'],
+  ['A message', 'event', 'A message arrives for one of them, from someone they thought was gone for good.'],
+  ['A feast', 'event', 'Tonight there is food and drink for everyone, and tongues loosen.'],
+  ['Doubt', 'whisper', 'What if the person I trust most has been lying to me all along?'],
+  ['Courage', 'whisper', 'Enough waiting. Say it out loud today, in front of everyone.'],
+  ['Mercy', 'whisper', 'I could forgive them. Nobody would have to know why.'],
+];
+$('god-ideas').append(
+  ...GOD_IDEAS.map(([label, kind, text]) => {
+    const b = el('button', label);
+    b.type = 'button';
+    b.title = text;
+    b.addEventListener('click', () => {
+      $('god-kind').value = kind;
+      godForm();
+      $('god-text').value = text;
+      $('god-text').focus();
+    });
+    return b;
+  }),
+);
 $('god-kind').addEventListener('change', godForm);
 $('god-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -661,7 +896,11 @@ $('seed-form').addEventListener('submit', (event) => {
   admin('seed', { seed, narrator: $('narrator').value, tickMinutes: Number($('seed-minutes').value), pictures: $('seed-pictures').checked });
 });
 
-setInterval(() => state && showStatus(state.status), 1000);
+setInterval(() => {
+  if (!state) return;
+  showStatus(state.status);
+  tickNextHour();
+}, 1000);
 load()
   .then(() => setScene(sceneMode))
   .then(connect)

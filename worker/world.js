@@ -9,7 +9,7 @@ import { RECENT_TICKS, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { MEMORIES_AFTER_DAY, applyEffects, clockAt, initialState } from './rules.js';
 import { MOMENTS_PER_DAY, PARALLEL_MINDS, runHour } from './sim.js';
-import { publicSnapshot, replayHour, salienceOf, snapshotOf, voicesOf } from './timeline.js';
+import { changesOf, publicSnapshot, replayHour, salienceOf, snapshotOf, voicesOf } from './timeline.js';
 
 /** What an admin can do to a world, as a minor god. Events and whispers wait for the next hour; the rest is at once. */
 const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown'];
@@ -143,6 +143,7 @@ export class World extends DurableObject {
           moment: moments[t.n] ?? null,
           snapshot: admin ? snapshot : publicSnapshot(snapshot),
           voices: voicesOf(parse(t.detail), { admin }),
+          changes: changesOf(parse(t.detail), { admin }),
           gods: gods[t.n] ?? [],
         };
       });

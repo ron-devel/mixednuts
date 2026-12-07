@@ -19,33 +19,69 @@
 
     <main>
       <section class="world">
-        <h1 id="title">…</h1>
-        <p id="premise" class="premise"></p>
-        <div class="scene-switch" role="group" aria-label="View">
-          <button type="button" data-scene="map">Map</button>
-          <button type="button" data-scene="3d">3D</button>
-          <button type="button" id="voices" aria-pressed="false" title="What everyone said in this hour">Voices</button>
-          <button type="button" id="overview" hidden>Whole world</button>
+        <div class="world-head">
+          <h1 id="title">…</h1>
+          <p id="premise" class="premise"></p>
+          <div id="hud" class="hud" aria-label="The state of the world"></div>
         </div>
-        <div id="scene-wrap" class="scene-wrap">
-          <div id="scene3d" class="scene3d" hidden></div>
-          <div id="map" class="map" aria-label="Where everyone is"></div>
-          <div id="bubbles" class="bubbles"></div>
-        </div>
-        <p class="small hint" id="scene-hint">Click someone to hear them, or a place to go closer.</p>
-        <div id="timeline" class="timeline" hidden></div>
-        <div id="hour-view" class="hour-view" hidden></div>
-        <div id="place-pictures" class="place-pictures"></div>
-        <details>
-          <summary>Places and people</summary>
-          <div class="cast">
-            <div><h3>Places</h3><ul id="places"></ul></div>
-            <div><h3>People</h3><ul id="people"></ul></div>
+        <div id="cast-strip" class="cast-strip" aria-label="Everyone in this world"></div>
+        <div class="theatre">
+          <div class="stage-scene">
+            <div class="scene-switch" role="group" aria-label="View">
+              <button type="button" data-scene="map">Map</button>
+              <button type="button" data-scene="3d">3D</button>
+              <button type="button" id="voices" aria-pressed="false" title="What everyone said in this hour">Voices</button>
+              <button type="button" id="overview" hidden>Whole world</button>
+            </div>
+            <div id="scene-wrap" class="scene-wrap">
+              <div id="scene3d" class="scene3d" hidden></div>
+              <div id="map" class="map" aria-label="Where everyone is"></div>
+              <div id="bubbles" class="bubbles"></div>
+            </div>
+            <p class="small hint" id="scene-hint">Click someone to hear them, or a place to go closer.</p>
+            <div id="timeline" class="timeline" hidden></div>
           </div>
-        </details>
+          <div class="story">
+            <article id="hour-view" class="hour-view" aria-live="polite"></article>
+          </div>
+        </div>
       </section>
 
-      <section id="web-section" hidden>
+      <nav id="tabs" class="tabs" aria-label="More about this world">
+        <button type="button" data-tab="chronicle">Chronicle</button>
+        <button type="button" data-tab="people">People</button>
+        <button type="button" data-tab="hours">Hour by hour</button>
+        <button type="button" data-tab="world">The world</button>
+        <button type="button" data-tab="feelings" hidden>Feelings</button>
+        <button type="button" data-tab="admin" hidden>Gods and admin</button>
+      </nav>
+
+      <section id="chronicle-section" data-panel="chronicle" class="reading" hidden>
+        <h2>Chronicle</h2>
+        <div id="chronicle" class="chronicle"></div>
+      </section>
+
+      <section data-panel="people" hidden>
+        <h2>People</h2>
+        <div id="cards" class="cards"></div>
+      </section>
+
+      <section data-panel="hours" class="reading" hidden>
+        <h2>Hour by hour</h2>
+        <ol id="ticks" class="ticks" reversed></ol>
+      </section>
+
+      <section data-panel="world" class="reading" hidden>
+        <h2>The world</h2>
+        <p id="setting"></p>
+        <div id="place-pictures" class="place-pictures"></div>
+        <div class="cast">
+          <div><h3>Places</h3><ul id="places"></ul></div>
+          <div><h3>People</h3><ul id="people"></ul></div>
+        </div>
+      </section>
+
+      <section id="web-section" data-panel="feelings" hidden>
         <h2>Who feels what</h2>
         <div class="scene-switch" role="group" aria-label="Show feelings as">
           <button type="button" data-feelings="web">Web</button>
@@ -60,14 +96,8 @@
         </details>
       </section>
 
-      <section>
-        <h2>People</h2>
-        <p id="stores" class="small"></p>
-        <div id="cards" class="cards"></div>
-      </section>
-
-      <section id="admin" class="admin" hidden>
-        <h2>Admin</h2>
+      <section id="admin" class="admin" data-panel="admin" hidden>
+        <h2>Gods and admin</h2>
         <div class="row">
           <button data-action="pause">Pause</button>
           <button data-action="resume">Resume</button>
@@ -77,21 +107,6 @@
           <button data-action="speed">Set</button>
           <a href="/admin/api/world/export" download>Export</a>
         </div>
-        <form id="seed-form">
-          <label for="seed">New world from a seed (replaces this one)</label>
-          <textarea id="seed" rows="2" placeholder="A fishing village the winter the lighthouse went dark"></textarea>
-          <div class="row">
-            <label>Minds
-              <select id="narrator">
-                <option value="placeholder">Placeholder minds (free)</option>
-                <option value="claude">Claude (Opus 5.5 writes the world, Haiku 5.5 characters, Sonnet 5.5 narrator)</option>
-              </select>
-            </label>
-            <label>Every <input id="seed-minutes" type="number" min="1" max="1440" value="20" /> min</label>
-            <label><input id="seed-pictures" type="checkbox" /> Portraits and places (Venice)</label>
-            <button type="submit">Start world</button>
-          </div>
-        </form>
         <p id="admin-message" class="message" role="status"></p>
         <form id="god-form" class="god-form">
           <h3>The gods</h3>
@@ -107,12 +122,31 @@
           </div>
           <textarea id="god-text" rows="2"></textarea>
           <p id="god-help" class="small"></p>
+          <p id="god-ideas" class="small god-ideas">Ideas: </p>
           <div class="row">
             <label><input id="god-now" type="checkbox" /> and run the hour now</label>
             <button type="submit">Send</button>
           </div>
           <ul id="god-list" class="small god-list"></ul>
         </form>
+        <details class="new-world">
+          <summary>Start a new world (replaces this one)</summary>
+        <form id="seed-form">
+          <label for="seed">The seed: a sentence or a paragraph about the world</label>
+          <textarea id="seed" rows="2" placeholder="A fishing village the winter the lighthouse went dark"></textarea>
+          <div class="row">
+            <label>Minds
+              <select id="narrator">
+                <option value="placeholder">Placeholder minds (free)</option>
+                <option value="claude">Claude (Opus 5.5 writes the world, Haiku 5.5 characters, Sonnet 5.5 narrator)</option>
+              </select>
+            </label>
+            <label>Every <input id="seed-minutes" type="number" min="1" max="1440" value="20" /> min</label>
+            <label><input id="seed-pictures" type="checkbox" /> Portraits and places (Venice)</label>
+            <button type="submit">Start world</button>
+          </div>
+        </form>
+        </details>
         <details>
           <summary>Flight recorder (latest)</summary>
           <ul id="calls" class="small"></ul>
@@ -122,16 +156,6 @@
           <summary>Cloudflare use today (rough)</summary>
           <ul id="resources" class="small"></ul>
         </details>
-      </section>
-
-      <section id="chronicle-section" hidden>
-        <h2>Chronicle</h2>
-        <div id="chronicle" class="chronicle"></div>
-      </section>
-
-      <section>
-        <h2>What happened</h2>
-        <ol id="ticks" class="ticks" reversed></ol>
       </section>
     </main>
 
