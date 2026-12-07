@@ -1475,3 +1475,33 @@ button.link {
 .replay-bar .message:empty {
   display: none;
 }
+
+/* Things there is only one of: a mark on whoever holds one, a chip above the scene, a tag on the card. */
+.tag.prize,
+.chip.prize {
+  border-color: #b8860b;
+}
+.chip.prize strong {
+  color: #b8860b;
+}
+.chip.prize.secret {
+  border-style: dashed;
+}
+.face-wrap .mark.prize {
+  right: auto;
+  left: -4px;
+  color: #b8860b;
+}
+.change.prize {
+  font-weight: 600;
+}
+/* A conversation: the lines in the order they were said, set off from the rest of the hour. */
+.said.talk {
+  margin: 0.8em 0;
+  padding: 2px 10px 6px;
+  border-left: 2px solid color-mix(in srgb, var(--stage) 55%, transparent);
+}
+.said .does {
+  display: block;
+  color: var(--faint);
+}

@@ -6,7 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { costOf } from './cost.js';
-import { BIBLE_SYSTEM, MAP_SYSTEM, biblePrompt, revisePrompt, mapPrompt, characterSystem, chroniclePrompt, chronicleSystem, lifePrompt, narratorPrompt, narratorSystem, perceptionPrompt, SUMMARY_SYSTEM, summaryPrompt } from './prompts.js';
+import { BIBLE_SYSTEM, MAP_SYSTEM, biblePrompt, revisePrompt, mapPrompt, characterSystem, chroniclePrompt, chronicleSystem, lifePrompt, narratorPrompt, narratorSystem, perceptionPrompt, replyPrompt, SUMMARY_SYSTEM, summaryPrompt } from './prompts.js';
 import { ASPECTS, EFFECT_TYPES, NEEDS } from './rules.js';
 
 /** Opus writes the bible once per world (people, motives, secrets: everything else grows from it). */
@@ -68,8 +68,23 @@ const Bible = z.object({
       worldStock: z.number().describe('Units in common stores at the start'),
       relieves: z.string().describe('"hunger", "energy", "health", the exact name of one of the worldNeeds, or "none"'),
       perUnit: z.number().describe('How much of that need one unit relieves (0 if none)'),
+      keptAt: z.string().describe('The place where the common stock is kept, by exact name, or "" if it is not in one place'),
     }),
   ),
+  things: z
+    .array(
+      z.object({
+        name: z.string().describe('With its article, as in "she has ...": the Master Key, the Captain\'s Pistol'),
+        description: z.string().describe('What it is, in one sentence'),
+        gives: z.string().describe('What whoever holds it can do or suffers, in one sentence'),
+        edge: z.number().describe('Added to its holder\'s dice each hour, -3 to 3; 0 if it matters in another way'),
+        opens: z.string().describe('A place closed to everyone who does not hold it, by exact name, or ""'),
+        heldBy: z.string().describe('The character who starts with it, by exact name, or "" if it lies somewhere'),
+        place: z.string().describe('The place where it lies at the start if nobody holds it, by exact name, else ""'),
+        hidden: z.boolean().describe("True if the others can't see who has it"),
+      }),
+    )
+    .describe('Things there is only one of, which give whoever holds one an advantage or a burden; none unless the seed has room for them'),
   drives: z.array(z.string()).describe('4 to 6 drives that matter in this world'),
   countdowns: z.array(z.object({ name: z.string(), days: z.number(), description: z.string() })),
   characters: z.array(
@@ -102,6 +117,14 @@ const Decision = z.object({
   intention: z.string(),
   say: z.string(),
   mood: z.string(),
+});
+
+// A turn in the hour's talk: what someone says back to the people they are with.
+const Reply = z.object({
+  say: z.string().describe('What you say out loud, one to three sentences; "" to keep quiet'),
+  thought: z.string().describe('What you think as you say it, privately, in one sentence'),
+  act: z.string().describe('What you do now, if the talk changed it, in one sentence; else ""'),
+  done: z.boolean().describe('True when you have said your piece or the talk is going in circles'),
 });
 
 const Narration = z.object({
@@ -151,6 +174,7 @@ const WorldMap = z.object({
 const FORMATS = {
   bible: betaZodOutputFormat(Bible),
   decision: betaZodOutputFormat(Decision),
+  reply: betaZodOutputFormat(Reply),
   narration: betaZodOutputFormat(Narration),
   chronicle: betaZodOutputFormat(Chronicle),
   life: betaZodOutputFormat(Life),
@@ -251,6 +275,18 @@ export function claudeMinds({ apiKey, baseURL }) {
         prompt: perceptionPrompt({ bible, state, name, tick, whisper }),
         format: FORMATS.decision,
         effort: 'low',
+      }),
+    // Their turn to speak, within the hour: the same system as their decision (read from the cache), a short answer.
+    reply: ({ bible, state, name, tick, place, lines, decision, meant }) =>
+      call(client, {
+        purpose: `talk of ${name}`,
+        model: CHARACTER_MODEL,
+        system: characterSystem(bible, name, state.characters[name].life),
+        prompt: replyPrompt({ bible, state, name, tick, place, lines, decision, meant }),
+        format: FORMATS.reply,
+        effort: 'low',
+        maxTokens: 2000,
+        timeoutMs: 60_000,
       }),
     narrate: ({ bible, story, ...hour }) =>
       call(client, {

@@ -39,6 +39,7 @@ Claude does the thinking: characters decide what to do, and a narrator settles w
 
 1. **Who acts:** characters in the middle of things act every tick. Sleeping, travelling or far-off characters act every few ticks, and an event nearby wakes them.
 2. **Characters decide (Haiku 5.5, one call each, in batches):** each one sees only their own memories and what they can perceive right now, and answers with an **intention** ("I sneak into the granary"), plus a private thought.
+2a. **People in the same place talk (Haiku, a few small calls; see "Talk within the hour"):** they answer each other's words in turn, and may change what they mean to do.
 3. **Rules check (our code):** simple bookkeeping: who is where, who has what, what is possible.
 4. **Narrator resolves (Sonnet 5.5, one call; see "The narrator is the game master"):** sees all intentions and the world, settles conflicts (two people reach for the same knife), decides what actually happens, and writes the tick's prose.
 5. **Memories update:** each character learns only what they witnessed.
@@ -79,6 +80,31 @@ A model left alone tends to be polite: conflicts soften, everyone gets along, th
 **Why both:** the model is good at *why* (motives, feelings, surprises) and bad at bookkeeping over hundreds of ticks; code is the opposite. Numbers keep the story consistent, and they drive the viewer: a mood marker over each head, a hunger icon, a relationship web.
 
 This belongs in step 2, together with characters having their own minds.
+
+## Things there is only one of, and closed places (v43)
+
+Stores are counted; a key, a seal or the only revolver is not. A bible can now list **things** (`worker/rules.js`), usually none to three, and only where one person holding one changes what the others can do.
+
+- **A thing** has a name, what it gives its holder (told to everyone, so they know why it is worth having), and optionally: an **edge** on the holder's dice each hour (-3 to 3, a burden if negative), a place it **opens**, and whether it is **hidden** (then only its holder, the narrator and admins know where it is).
+- **A closed place:** a place a thing opens is closed to everyone without it. The holder walks in; anyone may enter while the holder is inside (they were let in). A move anywhere else is refused with the reason, which names the key and who has it.
+- **Locked stores:** a resource can be **kept at** a closed place. Then only people who can get in can take from the common stock or eat from it, also when the code feeds the hungry on its own. This is how one person comes to decide who eats.
+- **Changing hands:** a thing is given (by its holder, to someone in the same place), left where the holder stands, or picked up from where it lies. Nobody takes it from a holder: that is the holder giving it, willingly or because the narrator ruled they lost it. When a holder dies, what they held lies where they fell.
+- **Who is told what:** each mind sees what it holds, what lies where it stands, where the known things are, and which places and stores are closed to it now and why. The narrator sees all of it, with the edge noted on each roll.
+- **The check at seeding** knows things: a thing that opens no known place, starts with an unknown person, gives nothing, or one person starting with every thing is flagged.
+- **On the page:** a ◆ chip per thing among the stakes (who has it or where it lies), a ◆ on the holder's face, a tag on their card, "Closed to anyone without …" on the place, and a line in the hour's changes when one changes hands. Visitors never see hidden things.
+- **A god can make one in a running world** ("Make a thing there is only one of" in the god panel): its name and what it gives, who has it or where it lies, the dice edge, the place it opens, the stock kept there, and whether it is hidden. That is how a world seeded before v43, like the liner, gets one.
+
+## Talk within the hour (v43)
+
+Until now each person said one line an hour, written without hearing anyone else's, and the narrator invented the conversation around them. Now people in the same place answer each other in their own voices, before the narrator tells the hour (`talkOf` in `worker/sim.js`).
+
+- **When:** two or more awake people share a place and at least one of them means to say something. Everyone decides as before (one Haiku call each); those calls are unchanged.
+- **How:** whoever rolled best speaks first, with the line they planned. Then one person at a time is asked to answer (a small Haiku call, `reply`): whoever was named in the last line, else the next in turn. They see everything said in the place so far and answer with what they say, what they think, what they now mean to do, and whether they are done. Saying nothing is allowed and usual.
+- **What it changes:** the words are fact. The narrator gets them in order, place by place, and is told they were said: it tells what came of them and may not rewrite them. What someone means to do after the talk replaces their earlier intention, so a conversation can change the hour. Memories still come from the narrator, who writes for each person who talked what they were told, asked or promised, and by whom.
+- **Against going round in circles:** at most 3 lines a person and 10 a place in an hour, and 12 answers an hour in the whole world (the free plan allows 50 outgoing requests per run of the Worker); a line that repeats what the same person already said counts as silence; silent twice, or saying they are done, ends their part; the talk ends when everyone has. Where a limit cut a talk short it is marked, and "How the world is doing" flags a world where most are.
+- **Cost:** an answer is a Haiku call the size of a mind's, about $0.0003, so at most about $0.004 an hour on top of about $0.029 (an estimate from the liner's export, not measured yet with real talk).
+- **On the page:** the hour's story shows each conversation in order under "Said at …"; admins also see the thoughts behind the lines. Packs and exports carry it.
+- **Not built:** private asides within a room (everyone present hears everything), and talk between places.
 
 ## Checked before it runs, watched while it runs (v40)
 
@@ -154,6 +180,7 @@ For a simulation budget of **$50 a month** (half the monthly credits), all estim
 - **Events:** "a storm hits", "a stranger arrives", "the well runs dry". Queued and handed to the narrator at the next tick.
 - **Whispers:** a thought or dream planted in one character's mind.
 - **Stores and deadlines:** change the common stores or move a countdown, at once (the narrator is told the next hour).
+- **A thing there is only one of** (v43): a key, a seal, a weapon, given to someone or left somewhere, at once; see "Things there is only one of".
 - **How it is built:** the `interventions` table in the world; events and whispers wait until the next hour runs (a whisper until the next hour its person is awake) and are marked with the hour that delivered them; waiting ones can be cancelled; "and run the hour now" ticks at once. A whisper comes into the character's prompt as a thought from nowhere and is remembered; events go to the narrator under "Sent by the gods this hour", and even wake it at night. The timeline marks hours the gods touched (whispers only for admins) and they count towards salience.
 - **Clock:** pause, resume, change the tick speed, run one tick now.
 - **New world:** start another seed. Each world is its own Durable Object, so several can run side by side.

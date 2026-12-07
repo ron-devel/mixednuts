@@ -19,7 +19,16 @@ export function snapshotOf(state, bible) {
     if (kinds.length) characters[name].conditions = kinds.map((k) => ({ name: k, ...(hidden?.has(k) ? { hidden: true } : {}) }));
   }
   const meters = (state.meters ?? []).map(({ name, value }) => ({ name, value }));
-  return { characters, stock: state.stock, countdowns: state.countdowns.map(({ name, days }) => ({ name, days })), ...(meters.length ? { meters } : {}) };
+  // Things there is only one of: who has each, or where it lies (those the bible hides are marked, for admins only).
+  const secret = new Set((bible?.things ?? []).filter((t) => t.hidden).map((t) => String(t.name ?? '').trim()));
+  const things = Object.entries(state.things ?? {}).map(([name, at]) => ({ name, ...(at.holder ? { holder: at.holder } : { place: at.place }), ...(secret.has(name) ? { hidden: true } : {}) }));
+  return {
+    characters,
+    stock: state.stock,
+    countdowns: state.countdowns.map(({ name, days }) => ({ name, days })),
+    ...(meters.length ? { meters } : {}),
+    ...(things.length ? { things } : {}),
+  };
 }
 
 /** Who said what in an hour (for everyone: it was said out loud) and, for admins, what they thought and tried. */
@@ -27,16 +36,27 @@ export function voicesOf(detail, { admin = false } = {}) {
   const voices = {};
   for (const [name, d] of Object.entries(detail?.decisions ?? {})) {
     const v = d.say ? { say: d.say } : {};
-    if (admin) Object.assign(v, { thought: d.thought, intention: d.intention, whisper: detail.gods?.whispers?.[name] });
+    if (admin) Object.assign(v, { thought: d.thought, intention: d.intention, ...(d.act ? { act: d.act } : {}), whisper: detail.gods?.whispers?.[name] });
     if (Object.values(v).some(Boolean)) voices[name] = v;
   }
   return voices;
 }
 
 /**
+ * The talk of an hour, place by place, in the order it was said (anyone there could hear it); for admins, also
+ * what each speaker thought as they said it. [] for hours without talk, and for all hours from before there was any.
+ */
+export function talkOf(detail, { admin = false } = {}) {
+  return (detail?.talk ?? [])
+    .filter((t) => t.lines?.length > 1)
+    .map((t) => ({ place: t.place, lines: t.lines.map((l) => ({ who: l.who, say: l.say, ...(admin && l.thought ? { thought: l.thought } : {}) })), ...(t.cut ? { cut: t.cut } : {}) }));
+}
+
+/**
  * What changed in an hour, as short lines for the page: who went where, what changed hands, the stores, bodies
  * and deadlines (anyone could see those); for admins also feelings, drives and goals, with the narrator's why.
- * Each is { kind, text, who: [names] }, kind one of move, thing, world, body, feeling, mind, note.
+ * Each is { kind, text, who: [names] }, kind one of move, thing, prize (a thing there is only one of), world, body,
+ * feeling, mind, note.
  */
 export function changesOf(detail, { admin = false } = {}) {
   const out = [];
@@ -47,6 +67,9 @@ export function changesOf(detail, { admin = false } = {}) {
     const who = [a.character, a.target].filter(Boolean);
     const add = (kind, text, secret = false) => (!secret || admin) && out.push({ kind, text, who });
     if (a.type === 'move') add('move', `${a.character} goes to ${a.target}`);
+    // A thing there is only one of changing hands is news (unless the bible hides who has it).
+    else if (a.thing && a.type === 'give') add('prize', a.left ? `${a.character} leaves ${a.key} at ${a.target}${why(a)}` : `${a.key} passes from ${a.character} to ${a.target}${why(a)}`, !!a.hidden);
+    else if (a.thing && a.type === 'take') add('prize', `${a.character} picks up ${a.key}${a.target ? ` at ${a.target}` : ''}${why(a)}`, !!a.hidden);
     else if (a.type === 'give') add('thing', `${a.character} gives ${n} × ${a.key} to ${a.target}`);
     else if (a.type === 'take') add('thing', `${a.character} takes ${n} × ${a.key} from the stores`);
     else if (a.type === 'use') add('thing', `${a.character} ${a.text === 'eats along the way' ? 'eats' : 'uses'} ${n} × ${a.key}`);
@@ -77,6 +100,7 @@ export function publicSnapshot(snapshot) {
         return [name, seen.length ? { ...rest, conditions: seen } : rest];
       }),
     ),
+    ...(snapshot.things ? { things: snapshot.things.filter((t) => !t.hidden) } : {}),
   };
 }
 
@@ -93,8 +117,8 @@ export function salienceOf(detail) {
       {
         feeling: size,
         drive: size,
-        give: 2,
-        take: 1,
+        give: a.thing ? 5 : 2,
+        take: a.thing ? 4 : 1,
         use: 0.5,
         move: 0.5,
         goal: a.key === 'long' ? 3 : 0.5,

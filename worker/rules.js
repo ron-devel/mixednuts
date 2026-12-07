@@ -85,6 +85,62 @@ export function loseCondition(state, bible, who, condition) {
   return true;
 }
 /** Feelings one character has towards another, −10 to 10. */
+/** The most a thing adds to (or takes from) its holder's dice each hour, and the most all they hold can add up to. */
+export const MAX_EDGE = 3;
+
+/**
+ * The things there is only one of in this world (a key, a letter, a crown, the only gun), by name: what each
+ * gives whoever holds it in words, its `edge` on their dice, the place it `opens` (closed to everyone else), and
+ * whether who holds it is `hidden` from the others. Where each is now is in `state.things`.
+ */
+export function thingDefs(bible) {
+  const places = (bible.places ?? []).map((p) => p.name);
+  const defs = {};
+  for (const t of bible.things ?? []) {
+    const name = String(t?.name ?? '').trim();
+    if (!name || defs[name]) continue;
+    defs[name] = {
+      name,
+      description: String(t.description ?? ''),
+      gives: String(t.gives ?? '').trim(),
+      edge: clamp(Math.round(num(t.edge)), -MAX_EDGE, MAX_EDGE),
+      opens: match(places, t.opens),
+      hidden: !!t.hidden,
+    };
+  }
+  return defs;
+}
+/** The things someone holds, by name. */
+export const thingsOf = (state, who) => Object.entries(state.things ?? {}).filter(([, at]) => at.holder === who).map(([name]) => name);
+/** What the things someone holds add to their dice each hour. */
+export function edgeOf(state, bible, who) {
+  const defs = thingDefs(bible);
+  return clamp(thingsOf(state, who).reduce((sum, t) => sum + (defs[t]?.edge ?? 0), 0), -MAX_EDGE, MAX_EDGE);
+}
+/** The thing that opens a place, if the place is closed to those without it. */
+export const keyTo = (bible, place) => Object.values(thingDefs(bible)).find((t) => t.opens && t.opens === place) ?? null;
+/**
+ * Whether someone can go into a place: always, unless a thing opens it. Then only whoever holds that thing, and
+ * anyone else while its holder is inside (the door is open). Leaving is always possible.
+ */
+export function canEnter(state, bible, who, place) {
+  const key = keyTo(bible, place);
+  if (!key) return { ok: true };
+  const holder = state.things?.[key.name]?.holder ?? '';
+  if (holder === who) return { ok: true, key: key.name };
+  if (holder && state.characters[holder]?.location === place && state.characters[holder].status !== 'dead') return { ok: true, key: key.name, by: holder };
+  return { ok: false, key: key.name, holder };
+}
+/**
+ * Whether someone can take from the common stock of a resource: always, unless it is kept in a closed place.
+ * Then only those who can go in there: whoever holds what opens it decides who eats.
+ */
+export function storesOpenTo(state, bible, who, resource) {
+  const place = match((bible.places ?? []).map((p) => p.name), bible.resources?.find((r) => r.name === resource)?.keptAt);
+  if (!place) return { ok: true };
+  return { ...canEnter(state, bible, who, place), place };
+}
+
 export const ASPECTS = ['trust', 'affection', 'attraction', 'resentment', 'jealousy'];
 export const EFFECT_TYPES = ['move', 'give', 'take', 'use', 'world', 'countdown', 'meter', 'need', 'condition', 'drive', 'feeling', 'goal', 'wake', 'sleep'];
 /** Effects about the world rather than one character. */
@@ -173,7 +229,15 @@ export function initialState(bible) {
       life: '',
     };
   }
-  const state = { needs, characters, stock: {}, countdowns: [], meters: [], notes: [] };
+  const state = { needs, characters, stock: {}, countdowns: [], meters: [], things: {}, notes: [] };
+  // Each thing there is only one of starts with someone, or lies somewhere. (One the gods made later has no start.)
+  const things = thingDefs(bible);
+  for (const t of bible.things ?? []) {
+    const name = String(t?.name ?? '').trim();
+    if (!things[name] || name in state.things || t.madeAt) continue;
+    const holder = match(Object.keys(characters), t.heldBy);
+    state.things[name] = holder ? { holder } : { place: match(places, t.place) || places[0] };
+  }
   for (const c of bible.characters) for (const k of c.conditions ?? []) gainCondition(state, bible, c.name, match(kinds, k), 0);
   for (const b of bible.bonds ?? []) {
     const from = match(Object.keys(characters), b.from);
@@ -223,7 +287,11 @@ export function applyEffects(state, bible, effects, { tick } = {}) {
   const names = Object.keys(state.characters);
   const places = bible.places.map((p) => p.name);
   const resources = bible.resources.map((r) => r.name);
+  const things = thingDefs(bible);
   const reject = (effect, why) => rejected.push({ effect, why });
+  /** The thing an effect names in `key`, unless a resource has that name. */
+  const thingIn = (effect) => (match(resources, effect.key) ? '' : match(Object.keys(things), effect.key));
+  const shut = (key, holder) => `closed to anyone without ${key}${holder ? ` (${holder} has it)` : ''}`;
 
   for (const raw of effects ?? []) {
     const effect = { ...raw };
@@ -246,11 +314,37 @@ export function applyEffects(state, bible, effects, { tick } = {}) {
 
     if (type === 'move') {
       const place = match(places, effect.target);
+      const way = place ? canEnter(state, bible, who, place) : null;
       if (!place) reject(effect, 'unknown place');
       else if (c.status !== 'awake') reject(effect, `${who} is asleep`);
+      else if (!way.ok && place !== c.location) reject(effect, `${place} is ${shut(way.key, way.holder)}`);
       else {
         c.location = place;
         applied.push({ type, character: who, target: place });
+      }
+    } else if (type === 'give' && thingIn(effect)) {
+      // A thing there is only one of changes hands (a gift, a theft, a seizure), or is left where its holder stands.
+      const thing = thingIn(effect);
+      const to = match(names, effect.target);
+      const at = to ? '' : match(places, effect.target);
+      const mark = things[thing].hidden ? { hidden: true } : {};
+      if (state.things?.[thing]?.holder !== who) reject(effect, `${who} does not have ${thing}`);
+      else if (to === who || (!to && !at)) reject(effect, 'unknown receiver');
+      else if (to && state.characters[to].status === 'dead') reject(effect, `${to} is dead`);
+      else if (at && at !== c.location) reject(effect, `${who} is not at ${at}`);
+      else {
+        state.things[thing] = to ? { holder: to } : { place: at };
+        applied.push({ type, character: who, target: to || at, key: thing, amount: 1, text: effect.text ?? '', thing: true, ...(to ? {} : { left: true }), ...mark });
+      }
+    } else if (type === 'take' && thingIn(effect)) {
+      const thing = thingIn(effect);
+      const lies = state.things?.[thing] ?? {};
+      if (lies.holder === who) reject(effect, `${who} already has ${thing}`);
+      else if (lies.holder) reject(effect, `${lies.holder} has ${thing}: taking it from them is a give from ${lies.holder} to ${who}`);
+      else if (lies.place !== c.location) reject(effect, `${thing} is at ${lies.place ?? 'nowhere'}, and ${who} is not`);
+      else {
+        state.things[thing] = { holder: who };
+        applied.push({ type, character: who, target: lies.place, key: thing, amount: 1, text: effect.text ?? '', thing: true, ...(things[thing].hidden ? { hidden: true } : {}) });
       }
     } else if (type === 'give') {
       const to = match(names, effect.target);
@@ -267,8 +361,10 @@ export function applyEffects(state, bible, effects, { tick } = {}) {
     } else if (type === 'take') {
       const r = match(resources, effect.key);
       const n = Math.min(Math.max(0, amount), state.stock[r] ?? 0);
+      const open = r ? storesOpenTo(state, bible, who, r) : null;
       if (!r) reject(effect, 'unknown resource');
       else if (n <= 0) reject(effect, `no ${r} left`);
+      else if (!open.ok) reject(effect, `the stores of ${r} are kept at ${open.place}, ${shut(open.key, open.holder)}`);
       else {
         state.stock[r] -= n;
         c.holdings[r] = (c.holdings[r] ?? 0) + n;
@@ -284,9 +380,10 @@ export function applyEffects(state, bible, effects, { tick } = {}) {
       // The books follow the story: what they don't carry comes out of the common stores, when it is there.
       const wanted = Math.max(1, amount);
       const own = Math.min(wanted, c.holdings[r.name] ?? 0);
-      const fromStores = Math.min(wanted - own, state.stock[r.name] ?? 0);
+      const open = storesOpenTo(state, bible, who, r.name);
+      const fromStores = open.ok ? Math.min(wanted - own, state.stock[r.name] ?? 0) : 0;
       const n = own + fromStores;
-      if (n <= 0) reject(effect, `${who} has no ${r.name}, and the common stores have none`);
+      if (n <= 0) reject(effect, open.ok ? `${who} has no ${r.name}, and the common stores have none` : `${who} has no ${r.name}, and the stores are kept at ${open.place}, ${shut(open.key, open.holder)}`);
       else {
         if (fromStores > 0) {
           state.stock[r.name] -= fromStores;
@@ -426,7 +523,7 @@ export function eatAlongTheWay(state, bible, appliedThisHour = []) {
       if (c.status === 'dead' || done.has(name) || !(c.needs[need.name] >= HUNGRY)) continue;
       const famished = c.needs[need.name] >= FAMISHED;
       if (c.status !== 'awake' && !famished) continue;
-      const relief = need.reliefs.find((f) => (c.holdings[f] ?? 0) > 0) ?? (famished ? need.reliefs.find((f) => (state.stock[f] ?? 0) > 0) : undefined);
+      const relief = need.reliefs.find((f) => (c.holdings[f] ?? 0) > 0) ?? (famished ? need.reliefs.find((f) => (state.stock[f] ?? 0) > 0 && storesOpenTo(state, bible, name, f).ok) : undefined);
       if (relief) meals.push({ type: 'use', character: name, key: relief, amount: 1, text: ALONG });
     }
   }
@@ -516,6 +613,11 @@ export function passHour(state, nextTick, bible = { needs: state.needs }) {
       cause = (cause || (before > 0 ? 'exhaustion' : '')).toLowerCase();
       c.died = { at: clockAt(nextTick).label.split(' (')[0], cause };
       notes.push(`${name} has died${cause ? ` of ${cause}` : ''}${asleep ? ', asleep' : ''}${c.location ? `, at ${c.location}` : ''}.`);
+      // What they alone held lies with them, for whoever comes first.
+      for (const thing of thingsOf(state, name)) {
+        state.things[thing] = { place: c.location };
+        (thingDefs(bible)[thing]?.hidden ? unseen : notes).push(`${thing}, which ${name} had, now lies at ${c.location}.`);
+      }
       continue;
     }
     if (hour === BEDTIME && !asleep) c.status = 'asleep';

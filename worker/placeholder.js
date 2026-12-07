@@ -42,9 +42,10 @@ export function placeholderBible(seed) {
     worldNeeds: [],
     conditions: [],
     meters: [],
+    things: [],
     resources: [
-      { name: 'bread', unit: 'loaf', description: 'Baked once a day, never enough.', worldStock: 8, relieves: 'hunger', perUnit: 30 },
-      { name: 'coins', unit: 'coin', description: 'Old silver.', worldStock: 0, relieves: 'none', perUnit: 0 },
+      { name: 'bread', unit: 'loaf', description: 'Baked once a day, never enough.', worldStock: 8, relieves: 'hunger', perUnit: 30, keptAt: '' },
+      { name: 'coins', unit: 'coin', description: 'Old silver.', worldStock: 0, relieves: 'none', perUnit: 0, keptAt: '' },
     ],
     drives: DRIVES,
     countdowns: [{ name: 'The supply boat', days: 2, description: 'The boat brings flour, if the weather holds.' }],

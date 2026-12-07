@@ -27,9 +27,10 @@ const tinyBible = (needs = []) => ({
   worldNeeds: [],
   conditions: [],
   meters: [],
+  things: [],
   resources: [
-    { name: 'bread', unit: 'loaf', description: 'Stale.', worldStock: 1, relieves: 'hunger', perUnit: 30 },
-    { name: 'oil', unit: 'can', description: 'For the lamp.', worldStock: 3, relieves: 'none', perUnit: 0 },
+    { name: 'bread', unit: 'loaf', description: 'Stale.', worldStock: 1, relieves: 'hunger', perUnit: 30, keptAt: '' },
+    { name: 'oil', unit: 'can', description: 'For the lamp.', worldStock: 3, relieves: 'none', perUnit: 0, keptAt: '' },
   ],
   drives: ['pride', 'fear'],
   countdowns: [{ name: 'The relief boat', days: 1, description: 'Someone comes to take over.' }],

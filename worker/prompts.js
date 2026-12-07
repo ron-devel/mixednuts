@@ -1,7 +1,7 @@
 // What Claude is told. Systems are lists of parts, most lasting first (the world, then who you are or the story
 // so far), so the API can keep them in its prompt cache; what changes each hour (the clock, who is where, needs,
 // memories, intentions) is the prompt after them.
-import { ASPECTS, EFFECT_TYPES, FAMISHED, clockAt, companions, conditionDefs, foodsOf, harmfulNeeds, needDefs, needWord } from './rules.js';
+import { ASPECTS, EFFECT_TYPES, FAMISHED, canEnter, clockAt, companions, conditionDefs, foodsOf, harmfulNeeds, keyTo, needDefs, needWord, storesOpenTo, thingDefs, thingsOf } from './rules.js';
 import { geographyText, nearbyText } from './geography.js';
 
 /** The hours before this one that the narrator sees; days before are in the story so far (the chronicle). */
@@ -44,6 +44,8 @@ Make it specific and alive, and build in pressure, so that stories happen on the
 - conditions: states a person can be in that the story turns on and that can be gained and lost (bitten, infected, wounded, a vampire, crowned, in disguise, under arrest). For each: what it means (told to whoever has it), hidden (true if others can't see it), healthPerHour (what it does to the body each hour: -1 for a festering wound, 0 for most), hours (how long it lasts; 0 if it lasts until something ends it) and then (what follows when the hours are up: another condition's name, "dead", or ""). Give each character the conditions they start with. None unless the seed needs them, at most 5.
 - meters: things about the whole world that rise and fall where everyone can see (the horde at the gates, public order, the flood, the town's suspicion, a ship's morale). 0 to 100. For each: start, perDay (how it drifts by itself each day, plus or minus; the story moves it too), and what happens at 100 (atFull) and at 0 (atEmpty), "" for an end that means nothing. Usually none or one, at most 3.
 - 2 to 4 resources that matter here and are limited (food, fuel, money, medicine, favours, secrets on paper...). For each: how much the world has in common stock, whether using it relieves a tracked need ("hunger", "energy", "health" or one of the worldNeeds by its exact name, or "none") and by how much per unit (e.g. a meal relieves 30 hunger).
+- things: things there is only one of, which the story can turn on because whoever holds one has something the others don't: the only key, the captain's pistol, a sealed letter, the crown, the radio's crystal, the one working boat. 0 to 4, only where the seed has room for them; a world of friends needs none. For each: what it gives whoever holds it, in a sentence (gives); edge, what it adds to that person's dice every hour, from -3 to 3 (a weapon or a seal of office +2; a curse or a brand everyone knows -2; 0 for a thing that matters in another way); opens, the exact name of a place that is closed to everyone who doesn't hold it (others can go in only while the holder is inside), or ""; who starts with it (heldBy, a character's exact name) or the place where it lies (place) if nobody does; and hidden, true if the others can't see who has it. A place that is closed, or stores kept behind a door, make a choke point: whoever holds the key decides who gets in and who eats. Spread them: not everything to one person.
+- For a resource whose common stock is kept in one place, name the place (keptAt), else "". It only matters when that place is closed by a thing: then only those who can go in can take from the stock.
 - Size what people live on for days, not months, so that it presses: a person eats about 3 units a day of a food that relieves 30 hunger, so 8 people with 150 units have less than a week. What everyone carries plus the common stock should last 4 to 10 days when survival is central. A need that harms and that no resource relieves kills everyone who feels it within days unless the story relieves it: mean that, or give it a cure.
 - 4 to 6 drives that matter in this world (for example ambition, faith, fear, pride, desire, loyalty, greed, curiosity).
 - 4 to 8 characters: 6 to 8 when the seed has factions, groups or a crowd to lead, fewer for an intimate story. Every character has a secret, a long-term goal that pulls against someone else's, a starting place, a few belongings, and their drives on a scale of 0 to 10.
@@ -83,6 +85,17 @@ export function bibleText(bible, { secrets = true } = {}) {
   const meters = (bible.meters ?? []).length
     ? `## How things stand in the world (0 to 100)\n${bible.meters.map((m) => `- ${m.name}: ${m.description}${m.atFull ? ` At 100: ${m.atFull}` : ''}${m.atEmpty ? ` At 0: ${m.atEmpty}` : ''}`).join('\n')}`
     : '';
+  // Things there is only one of. Characters are told of those in plain sight; who starts with what is the narrator's.
+  const things = Object.values(thingDefs(bible)).filter((t) => secrets || !t.hidden);
+  const start = Object.fromEntries((bible.things ?? []).map((t) => [String(t.name ?? '').trim(), t]));
+  const edgeWords = (t) => (t.edge ? ` On the dice of whoever holds it: ${t.edge > 0 ? '+' : ''}${t.edge}.` : '');
+  const only = things.length
+    ? `## Things there is only one of
+${things
+        .map((t) => `- ${t.name}${t.hidden ? ' (the others can\'t see who has it)' : ''}: ${t.description}${t.gives ? ` Whoever holds it: ${t.gives}` : ''}${t.opens ? ` It opens ${t.opens}, which is closed to anyone without it (others get in only while its holder is inside).` : ''}${secrets ? `${edgeWords(t)}${start[t.name]?.madeAt ? '' : ` At the start: ${start[t.name]?.heldBy ? `with ${start[t.name].heldBy}` : `at ${start[t.name]?.place || 'the first place'}`}.`}` : ''}`)
+        .join('\n')}`
+    : '';
+  const kept = bible.resources.filter((r) => String(r.keptAt ?? '').trim() && keyTo(bible, r.keptAt)).map((r) => `The common stock of ${r.name} is kept at ${r.keptAt}: only who can go in there can take from it.`);
   const parts = [
     `# ${bible.title}`,
     bible.premise,
@@ -90,7 +103,8 @@ export function bibleText(bible, { secrets = true } = {}) {
     `## Tone\n${bible.tone}`,
     `## Places\n${places}`,
     geographyText(bible),
-    `## Resources\n${resources}`,
+    `## Resources\n${[resources, ...kept].join('\n')}`,
+    only,
     needs,
     conditions,
     meters,
@@ -121,6 +135,13 @@ When asked what you try this hour, answer with:
 - intention: what you try to do this hour, concretely (one sentence). Going somewhere, taking, giving, eating, talking, sleeping and doing nothing are all fine.
 - say: words you say out loud this hour, or "" if you say nothing.
 - mood: one word.
+
+When others are with you, you may be asked again in the same hour, after someone has spoken: then you answer them. Answer with:
+- say: what you say back, out loud, in your own voice: one to three sentences, to the point. An answer, a question, an offer, a demand, a refusal, a threat, a lie, a piece of news. "" if you have nothing to add or would rather keep quiet: silence is an answer too.
+- thought: what you think as you say it, privately (one sentence).
+- act: if what was said changes what you do this hour, what you do now, in one sentence (hand it over, walk out, follow them); otherwise "".
+- done: true when you have said your piece or have your answer, or when the talk is going round in circles: you won't be asked again this hour.
+Talk like a person, not like a meeting: don't repeat what you or they already said, don't agree just to be pleasant, don't explain yourself twice. People interrupt, change the subject, hold things back and leave things unsaid. You only know what you heard; a promise made aloud is remembered.
 
 # The world you live in
 ${bibleText(bible, { secrets: false })}`;
@@ -174,13 +195,24 @@ function feelingsText(feelings) {
 }
 
 /** What one character perceives and remembers right now (and a thought the gods planted, if any). */
-export function perceptionPrompt({ bible, state, name, tick, whisper = '' }) {
+export function perceptionPrompt({ bible, state, name, tick, whisper = '', ask = 'What do you try to do this hour?' }) {
   const c = state.characters[name];
   const clock = clockAt(tick);
+  const things = bible ? thingDefs(bible) : {};
   const here = companions(state, name);
   const people = here.length
-    ? here.map((o) => `${o.name} (${[o.status === 'asleep' ? 'asleep' : `looks ${o.mood}`, ...seenOn(bible, state.characters[o.name])].join(', ')})`).join(', ')
+    ? here.map((o) => `${o.name} (${[o.status === 'asleep' ? 'asleep' : `looks ${o.mood}`, ...seenOn(bible, state.characters[o.name]), ...thingsOf(state, o.name).filter((t) => !things[t]?.hidden).map((t) => `has ${t}`)].join(', ')})`).join(', ')
     : 'nobody else';
+  // Things there is only one of: what you hold, what lies here, and where those in plain sight are.
+  const held = thingsOf(state, name);
+  const lying = Object.entries(state.things ?? {}).filter(([, at]) => at.place === c.location).map(([t]) => t);
+  const known = Object.entries(state.things ?? {})
+    .filter(([t, at]) => things[t] && !things[t].hidden && at.holder !== name && at.place !== c.location)
+    .map(([t, at]) => `- ${t}: ${at.holder ? `${at.holder} has it` : `lies at ${at.place}`}`);
+  const closed = bible
+    ? bible.places.map((p) => ({ place: p.name, way: canEnter(state, bible, name, p.name) })).filter((x) => !x.way.ok && x.place !== c.location).map((x) => `${x.place} (you would need ${x.way.key}${x.way.holder && !things[x.way.key]?.hidden ? `, which ${x.way.holder} has` : ''})`)
+    : [];
+  const lockedStores = bible ? bible.resources.map((r) => ({ r: r.name, open: storesOpenTo(state, bible, name, r.name) })).filter((x) => !x.open.ok && (state.stock[x.r] ?? 0) > 0) : [];
   const mine = Object.keys(c.conditions ?? {});
   const kinds = conditionDefs(bible);
   const meters = (state.meters ?? []).map((m) => `- ${m.name}: ${m.value}/100`).join('\n');
@@ -196,7 +228,11 @@ export function perceptionPrompt({ bible, state, name, tick, whisper = '' }) {
     mine.length ? `# You are\n${mine.map((k) => `- ${k}${kinds[k]?.hidden ? ' (nobody can see it)' : ''}: ${kinds[k]?.description ?? ''}`).join('\n')}` : '',
     meters ? `# How things stand\n${meters}` : '',
     `# You carry\n${carriesText(c.holdings, foods)}${hungryWithout}`,
-    `# What everyone knows is left in common stores\n${holdingsText(state.stock)}`,
+    held.length ? `# You alone hold\n${held.map((t) => `- ${t}${things[t]?.hidden ? ' (nobody can see you have it)' : ''}: ${things[t]?.gives || things[t]?.description || ''}${things[t]?.opens ? ` It opens ${things[t].opens}: nobody else gets in unless you are inside.` : ''}${things[t]?.edge ? ` It ${things[t].edge > 0 ? 'helps' : 'hampers'} whatever you try.` : ''}`).join('\n')}` : '',
+    lying.length ? `# Lying here, for anyone to pick up\n${lying.map((t) => `- ${t}: ${things[t]?.description ?? ''}`).join('\n')}` : '',
+    known.length ? `# Things there is only one of, and where they are\n${known.join('\n')}` : '',
+    closed.length ? `# Closed to you now\n${closed.join('; ')}.` : '',
+    `# What everyone knows is left in common stores\n${holdingsText(state.stock)}${lockedStores.map((x) => `\nThe ${x.r} is kept at ${x.open.place}, closed to you: you get none unless whoever holds ${x.open.key} lets you in or gives you some.`).join('')}`,
     countdowns ? `# Deadlines\n${countdowns}` : '',
     `# What drives you (0 to 10)\n${Object.entries(c.drives).map(([d, v]) => `${d} ${v}`).join(', ')}`,
     `# How you feel about others (-10 to 10)\n${feelingsText(c.feelings)}`,
@@ -204,7 +240,25 @@ export function perceptionPrompt({ bible, state, name, tick, whisper = '' }) {
     c.tries?.length ? `# What you tried in the last hours\n${c.tries.map((t) => `- ${t}`).join('\n')}` : '',
     `# What you remember lately (most recent last)\n${c.memories.length ? c.memories.map((m) => `- ${m}`).join('\n') : '- Nothing new yet.'}`,
     whisper ? `# A thought that comes to you this hour, from nowhere you can name\n${whisper}` : '',
-    'What do you try to do this hour?',
+    ask,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * A character's turn to speak, within the hour: everything they perceive (as when they decided), what they set
+ * out to do, and what has been said where they are, in order. `meant`: what they were about to say before they
+ * heard the others, if they haven't spoken yet.
+ */
+export function replyPrompt({ bible, state, name, tick, place, lines, decision, meant = '' }) {
+  const said = lines.map((l) => `- ${l.who === name ? 'You' : l.who}: "${l.say}"`).join('\n');
+  return [
+    perceptionPrompt({ bible, state, name, tick, ask: '' }),
+    `# This hour\nYou set out to: ${decision.intention}\nYou were thinking: ${decision.thought}`,
+    `# Said at ${place} just now, in order\n${said}`,
+    meant ? `You had meant to say: "${meant}" (that was before you heard the above: say it, change it, or drop it).` : '',
+    'It is your turn to speak, if you want to. What do you say back?',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -222,6 +276,8 @@ Your jobs:
 - Bodies are real: someone who is starving or failing shows it and feels it, and the people near them can see it. Don't write a meal that isn't in the effects. When someone dies, the world tells you of what; tell that death, not another.
 - Director: watch the pacing. After quiet stretches a small complication is welcome; when a lot is happening, let it play out. Respect the world's rules: needs, belongings and stores are real and limited.
 - Keep the story moving. Don't let a standoff repeat unchanged: when someone presses the same thing for a few hours, bring it to a head (they get it, they are refused for good and it costs something, someone else steps in, or something interrupts). People get hungry, tired and bored, and go elsewhere.
+- People talk before you write. Where two or more are awake in the same place and someone speaks, the others answer in their own words, and you are given what was said, in order ("Said this hour"). Those words were said: tell the scene around them, quote the lines that matter and pass over the rest, but don't put other words in the mouths of people who spoke, and don't write an answer for someone who was there and kept silent. What comes of the talk is yours to decide, with the dice: who gives way, what is agreed, whether a lie is believed (the listener only knows what they could know). When someone says what they now do ("After the talk"), that is what they try.
+- Things there is only one of are real ("Things there is only one of"): whoever holds one has what it gives, and their dice already count its edge. One changes hands only through an effect; a closed place lets in only whoever holds what opens it, and others only while that person is inside; stores kept in a closed place feed only those who can go in. Let people want these things, guard them, bargain with them and lose them.
 - Feelings move in steps that show, when something happens between two people: 2 for something they will still remember tomorrow (a kindness that cost something, a lie noticed, being passed over), 3 when it hurt or warmed, 4 or 5 for a turning point (a betrayal found out, a rescue, a confession, a public humiliation). Nothing smaller is recorded: a passing impression is not a change of feeling. One event, one change: don't record the same feeling again the next hour for the same reason (the rules let a feeling towards the same person move the same way again within two hours only by 3 or more). You are shown how people feel now: trust is not the only feeling (affection, attraction, resentment and jealousy move too), and one already at 10 or -10 can go no further, so look at what else the moment changes.
 - Distance is real where the world says "How far things are". Next door, people come and go within the hour, and a raised voice is overheard. A long walk takes a good part of the hour: whoever makes one arrives late, does little else this hour, and can't also be back. A way through another place is seen by whoever is awake there. Only the people in a place witness what happens in it: far away, nobody knows until someone tells them, so give "witnessed" lines only to those who were there, or next door for what was loud. Let people use this: to be alone, to hide something, to avoid someone, to arrive too late.
 
@@ -233,8 +289,8 @@ Write:
 - prose: 1 to 3 short paragraphs of vivid, concrete prose in the present tense about what happens this hour. No lists, no headings. Secrets come out slowly, through action and hints.
 - effects: every change to the world this hour, so the world's books stay right. Use only these types, with the fields that apply and "" or 0 for the others:
   - move: character goes to target (a place).
-  - give: character gives amount of key (a resource) to target (a character). A theft is a give from the victim to the thief.
-  - take: character takes amount of key from the common stores.
+  - give: character gives amount of key (a resource) to target (a character). A theft is a give from the victim to the thief. With a thing there is only one of in key: it passes to target (handed over, stolen, seized: always from whoever had it), or with a place in target, its holder leaves or hides it there, where they stand.
+  - take: character takes amount of key from the common stores. With a thing there is only one of in key: they pick it up from the place where they are, if it lies there.
   - use: character uses up amount of key (eating, burning, taking medicine): always name the resource in key and give an amount of at least 1. It comes from what they carry; what they lack is taken from the common stores. If they carry none and the stores are empty, the rules refuse, and they did not eat: don't write that they did.
   - world: the common stores of key change by amount (a catch of fish +6, a storm spoils food -4); text says why.
   - countdown: the countdown named key gains amount days (a delay +2, a deadline brought forward -1); text says why.
@@ -245,7 +301,7 @@ Write:
   - feeling: character's key (${ASPECTS.join(', ')}) towards target changes by amount: 2 to 5, up or down; text says why.
   - goal: character's key ("long" or "today") becomes text. Change "long" in the hour someone reaches their long-term goal, gives it up, or it stops making sense: text says what they want now.
   - wake / sleep: character wakes up or falls asleep.
-- witnessed: for each character who saw or heard something this hour, one short line in their own words of what they now remember (what they could know, not others' hidden thoughts).
+- witnessed: for each character who saw or heard something this hour, one short line in their own words of what they now remember (what they could know, not others' hidden thoughts). For those who talked: what they were told, asked or promised, and by whom.
 - moment: whether this hour deserves a picture. Only a few hours a day can have one (you're told how many are left today): save them for turning points, confrontations, discoveries, tender or terrible scenes, never routine. If so, describe the picture in one or two visual sentences (who, where, doing what, the light and mood; no names of real artists) and list the characters in it. Otherwise picture false, scene "" and no people.
 
 Sometimes the world's owner, like a minor god, sends an event ("Sent by the gods this hour"). Make it happen this hour, woven in so it fits the world and its tone, with effects to match. Don't mention gods unless this world believes in them.
@@ -277,7 +333,7 @@ export function storySoFar(chronicle) {
 }
 
 /** The changing part of the narrator's prompt: the state of the world, what happened recently, and this hour's intentions. */
-export function narratorPrompt({ bible, state, tick, recent, decisions, worldRoll, notes, unseen = [], momentsLeft = 0, events = [] }) {
+export function narratorPrompt({ bible, state, tick, recent, decisions, talk = [], worldRoll, notes, unseen = [], momentsLeft = 0, events = [] }) {
   const clock = clockAt(tick);
   const foods = bible ? foodsOf(state, bible) : [];
   const people = Object.entries(state.characters)
@@ -290,12 +346,23 @@ export function narratorPrompt({ bible, state, tick, recent, decisions, worldRol
       const needs = state.needs.filter((n) => n in c.needs).map((n) => `, ${n} ${c.needs[n]}`).join('');
       const kinds = conditionDefs(bible);
       const is = Object.entries(c.conditions ?? {}).map(([k, held]) => `${k}${kinds[k]?.hidden ? ' (hidden)' : ''}${held.left ? ` (${held.left} hours left${kinds[k]?.then ? `, then ${kinds[k].then}` : ''})` : ''}`);
-      return `- ${name}: ${c.status}${is.length ? `, ${is.join(', ')}` : ''}, at ${c.location}${needs}; carries ${carriesText(c.holdings, foods)}; mood ${c.mood}; today: ${c.goals.today || '—'}${wantsNow(bible, name, c)}`;
+      const holds = thingsOf(state, name);
+      return `- ${name}: ${c.status}${is.length ? `, ${is.join(', ')}` : ''}, at ${c.location}${needs}; carries ${carriesText(c.holdings, foods)}${holds.length ? `; holds ${holds.join(' and ')}` : ''}; mood ${c.mood}; today: ${c.goals.today || '—'}${wantsNow(bible, name, c)}`;
     })
     .join('\n');
+  // Who spoke in a conversation: their words are under "Said this hour", in order.
+  const talked = new Set(talk.flatMap((t) => t.lines.map((l) => l.who)));
+  const saidText = talk
+    .filter((t) => t.lines.length)
+    .map((t) => `At ${t.place}:\n${t.lines.map((l) => `- ${l.who}: "${l.say}"`).join('\n')}${t.cut === 'long' ? '\n(They were still at it when the hour ran out.)' : ''}`)
+    .join('\n\n');
+  const things = bible ? thingDefs(bible) : {};
+  const thingLines = Object.entries(state.things ?? {})
+    .filter(([t]) => things[t])
+    .map(([t, at]) => `- ${t}${things[t].hidden ? ' (hidden: the others don\'t know who has it)' : ''}: ${at.holder ? `${at.holder} has it` : `lies at ${at.place}`}.${things[t].opens ? ` Opens ${things[t].opens}.` : ''}${things[t].edge ? ` Dice ${things[t].edge > 0 ? '+' : ''}${things[t].edge}.` : ''}`);
   const minds = Object.entries(decisions).length
     ? Object.entries(decisions)
-        .map(([name, d]) => `- ${name} (dice ${d.roll}/20) tries: ${d.intention}${d.say ? ` Says: "${d.say}"` : ''} Thinks: ${d.thought}`)
+        .map(([name, d]) => `- ${name} (dice ${d.roll}/20${d.edge ? `, ${d.edge > 0 ? '+' : ''}${d.edge} of it from what they hold` : ''}) tries: ${d.intention}${d.say && !talked.has(name) ? ` Says: "${d.say}"` : ''} Thinks: ${d.thought}${d.act ? ` After the talk: ${d.act}` : ''}`)
         .join('\n')
     : '- Nobody is awake to try anything.';
   const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left`).join('\n');
@@ -303,6 +370,7 @@ export function narratorPrompt({ bible, state, tick, recent, decisions, worldRol
     `## What happened recently\n${recentText(recent)}`,
     `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${[countdowns, ...(state.meters ?? []).map((m) => `- ${m.name}: ${m.value}/100`)].filter(Boolean).join('\n')}`,
     `## People\n${people}`,
+    thingLines.length ? `## Things there is only one of\n${thingLines.join('\n')}` : '',
     dangerText(state, bible),
     feelingsNow(state),
     notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
@@ -310,6 +378,7 @@ export function narratorPrompt({ bible, state, tick, recent, decisions, worldRol
     state.refused?.length ? `## Refused by the rules last hour (don't repeat these: names as written, and only what people or the stores have)\n${state.refused.map((r) => `- ${r}`).join('\n')}` : '',
     events.length ? `## Sent by the gods this hour (make these happen)\n${events.map((e) => `- ${e}`).join('\n')}` : '',
     `## What each awake character tries this hour\n${minds}`,
+    saidText ? `## Said this hour, place by place, in order (these words were said; what comes of them is yours)\n${saidText}` : '',
     `## Dice for the world itself this hour: ${worldRoll}/20`,
     `## Pictures left today: ${momentsLeft}`,
     pacingText(recent),
@@ -376,7 +445,10 @@ function dangerText(state, bible) {
     for (const need of harmful) {
       if (!(n[need.name] >= FAMISHED)) continue;
       const word = need.name === 'hunger' ? `is ${needWord('hunger', n.hunger)} (hunger ${n.hunger})` : `suffers from ${need.name} (${n[need.name]})`;
-      what.push(`${word}${need.reliefs.length && !need.reliefs.some((f) => c.holdings[f] > 0) ? ` and carries no ${need.name === 'hunger' ? 'food' : need.reliefs.join(' or ')}` : ''}`);
+      const carriesNone = need.reliefs.length && !need.reliefs.some((f) => c.holdings[f] > 0);
+      // Locked out of the stores: only the holder of the key can help them.
+      const shut = carriesNone ? need.reliefs.map((f) => storesOpenTo(state, bible, name, f)).find((o) => !o.ok) : null;
+      what.push(`${word}${carriesNone ? ` and carries no ${need.name === 'hunger' ? 'food' : need.reliefs.join(' or ')}` : ''}${shut ? ` and can't get at the stores (kept at ${shut.place}, closed without ${shut.key}${shut.holder ? `, which ${shut.holder} has` : ''})` : ''}`);
     }
     if (n.energy <= 10) what.push(`is exhausted (energy ${n.energy})`);
     for (const [k, held] of Object.entries(c.conditions ?? {})) {

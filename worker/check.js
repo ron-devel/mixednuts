@@ -4,7 +4,7 @@
 //   healthOf: how a running world is doing, from its last hours (refusals, standstill, feelings, danger, cost).
 import { readPlan } from '../src/sim/plan.js';
 import { QUIET_HOURS, QUIET_SALIENCE } from './prompts.js';
-import { ASPECTS, FAMISHED, clockAt, conditionDefs, eatAlongTheWay, harmfulNeeds, initialState, match, needDefs, passHour } from './rules.js';
+import { ASPECTS, FAMISHED, clockAt, conditionDefs, eatAlongTheWay, harmfulNeeds, initialState, keyTo, match, needDefs, passHour } from './rules.js';
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const round = (v, d = 1) => Math.round(v * 10 ** d) / 10 ** d;
@@ -84,6 +84,27 @@ export function checkBible(bible) {
       (['hunger', 'energy', 'health'].includes(relieves) ? notes : fix).push(`${r.name} relieves "${r.relieves}", which this world doesn't track, so using it does nothing.`);
     }
   }
+  // Things there is only one of: each somewhere, each name its own, and what they open a real place.
+  const seenThings = new Set();
+  for (const t of bible.things ?? []) {
+    const name = String(t?.name ?? '').trim();
+    if (!name || seenThings.has(lower(name)) || match(resources, name)) fix.push(`The thing "${name}" has no name of its own (empty, used twice, or the name of a resource).`);
+    seenThings.add(lower(name));
+    if (String(t.opens ?? '').trim() && !match(places, t.opens)) fix.push(`${name} opens "${t.opens}", which is not one of the places.`);
+    if (String(t.heldBy ?? '').trim() && !match(people, t.heldBy)) fix.push(`${name} starts with "${t.heldBy}", who is not in the cast.`);
+    else if (!String(t.heldBy ?? '').trim() && !match(places, t.place)) notes.push(`${name} starts with nobody and at no known place ("${t.place ?? ''}"): it lies at ${places[0]}.`);
+    if (Math.abs(num(t.edge)) > 3) notes.push(`${name} has an edge of ${num(t.edge)}: the rules count at most 3 either way.`);
+    if (!num(t.edge) && !String(t.opens ?? '').trim() && !String(t.gives ?? '').trim()) notes.push(`${name} gives its holder nothing the rules or the narrator can use (no edge, opens nothing, no words).`);
+  }
+  for (const r of bible.resources) {
+    if (!String(r.keptAt ?? '').trim()) continue;
+    const at = match(places, r.keptAt);
+    const key = at ? keyTo(bible, at) : null;
+    if (!at) notes.push(`${r.name} is kept at "${r.keptAt}", which is not one of the places: its stock is open to everyone.`);
+    else if (key) notes.push(`The common stock of ${r.name} is kept at ${at}, which only ${key.name} opens: whoever holds it decides who gets any.`);
+  }
+  const holders = (bible.things ?? []).map((t) => match(people, t.heldBy)).filter(Boolean);
+  if (holders.length >= 3 && new Set(holders).size === 1) notes.push(`${holders[0]} starts with all ${holders.length} of the things there is only one of.`);
   for (const m of bible.meters ?? []) if (!m.atFull && !m.atEmpty) notes.push(`The meter "${m.name}" has no end that means anything (nothing happens at 100 or at 0).`);
   if (bible.characters.length < 2 || bible.characters.length > 8) notes.push(`The cast is ${bible.characters.length}: 4 to 8 work best.`);
   const plan = readPlan(bible.map, places);
@@ -134,6 +155,7 @@ const kindOfCall = (purpose) => {
   const p = String(purpose ?? '');
   if (p === 'narrator') return 'narrator';
   if (p.startsWith('mind of')) return 'minds';
+  if (p.startsWith('talk of')) return 'talk';
   if (p.startsWith('life of')) return 'lives';
   if (p.startsWith('chronicle')) return 'chronicle';
   if (p.startsWith('summaries')) return 'summaries';
@@ -218,6 +240,15 @@ export function healthOf({ bible, state, ticks, calls = [], hoursTotal = ticks.l
     .map((s) => ({ ...s, days: round(s.days) }));
   for (const s of supplies) if (s.days < 2) flags.push(`Only about ${s.days} days of ${s.what} left.`);
 
+  // Talk: how much people say to each other, and how often it had to be cut short.
+  const scenes = told.flatMap((t) => t.detail.talk ?? []);
+  const spoken = scenes.reduce((n, sc) => n + sc.lines.length, 0);
+  const talk = { scenes: scenes.length, lines: spoken, perToldHour: told.length ? round(spoken / told.length) : 0, cut: scenes.filter((sc) => sc.cut).length, longest: Math.max(0, ...scenes.map((sc) => sc.lines.length)) };
+  if (scenes.length >= 10 && talk.cut / scenes.length > 0.5) flags.push(`${Math.round((talk.cut / scenes.length) * 100)}% of conversations were cut short by the limits: people have more to say than the hour lets them.`);
+
+  // Things there is only one of: where each is now.
+  const things = Object.entries(state.things ?? {}).map(([name, at]) => `${name}: ${at.holder ? `with ${at.holder}` : `at ${at.place}`}`);
+
   // Goals.
   const noPlan = Object.entries(state.characters).filter(([, c]) => c.status !== 'dead' && !String(c.goals?.today ?? '').trim()).map(([name]) => name);
   const goals = { noPlan, changed: bible.characters.filter((c) => state.characters[c.name] && state.characters[c.name].goals.long !== c.goal).map((c) => c.name) };
@@ -231,7 +262,7 @@ export function healthOf({ bible, state, ticks, calls = [], hoursTotal = ticks.l
     total += num(c.usd);
   }
   const narrated = byKind.narrator?.n ?? 0;
-  const cost = { total: round(total, 2), byKind, perToldHour: narrated ? round(((byKind.narrator?.usd ?? 0) + (byKind.minds?.usd ?? 0)) / narrated, 4) : 0 };
+  const cost = { total: round(total, 2), byKind, perToldHour: narrated ? round(((byKind.narrator?.usd ?? 0) + (byKind.minds?.usd ?? 0) + (byKind.talk?.usd ?? 0)) / narrated, 4) : 0 };
 
-  return { hours: { total: hoursTotal, looked: ticks.length, told: told.length }, flags, refusals, pacing, feelings, movement, danger, dead, supplies, goals, cost };
+  return { hours: { total: hoursTotal, looked: ticks.length, told: told.length }, flags, refusals, pacing, feelings, movement, danger, dead, supplies, talk, things, goals, cost };
 }

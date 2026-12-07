@@ -145,9 +145,15 @@
               <option value="whisper">Whisper a thought to someone</option>
               <option value="stores">Change the common stores</option>
               <option value="countdown">Move a deadline</option>
+              <option value="thing">Make a thing there is only one of</option>
             </select>
             <select id="god-target" aria-label="To whom or what"></select>
-            <label id="god-amount-label">by <input id="god-amount" type="number" step="1" value="1" /></label>
+            <label id="god-amount-label"><span id="god-amount-word">by</span> <input id="god-amount" type="number" step="1" value="1" /></label>
+          </div>
+          <div class="row" id="god-thing" hidden>
+            <label>it opens <select id="god-opens" aria-label="The place it opens"></select></label>
+            <label>where the common stock of <select id="god-keeps" aria-label="The stock kept there"></select> is kept</label>
+            <label><input id="god-hidden" type="checkbox" /> the others can't see who has it</label>
           </div>
           <textarea id="god-text" rows="2"></textarea>
           <p id="god-help" class="small"></p>

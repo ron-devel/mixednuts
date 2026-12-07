@@ -8,12 +8,12 @@ import { firstSentence, placeholderMinds } from './placeholder.js';
 import { checkBible, healthOf } from './check.js';
 import { RECENT_TICKS, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
-import { MEMORIES_AFTER_DAY, applyEffects, clockAt, initialState } from './rules.js';
+import { MAX_EDGE, MEMORIES_AFTER_DAY, applyEffects, clockAt, initialState, match, thingDefs } from './rules.js';
 import { MOMENTS_PER_DAY, PARALLEL_MINDS, runHour } from './sim.js';
-import { changesOf, publicSnapshot, replayHour, salienceOf, snapshotOf, voicesOf } from './timeline.js';
+import { changesOf, publicSnapshot, replayHour, salienceOf, snapshotOf, talkOf, voicesOf } from './timeline.js';
 
 /** What an admin can do to a world, as a minor god. Events and whispers wait for the next hour; the rest is at once. */
-const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown'];
+const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown', 'thing'];
 /** Older hours summarised per call. */
 const SUMMARY_BATCH = 15;
 import { readPlan } from '../src/sim/plan.js';
@@ -152,6 +152,7 @@ export class World extends DurableObject {
           moment: moments[t.n] ?? null,
           snapshot: admin ? snapshot : publicSnapshot(snapshot),
           voices: voicesOf(parse(t.detail), { admin }),
+          talk: talkOf(parse(t.detail), { admin }),
           changes: changesOf(parse(t.detail), { admin }),
           gods: gods[t.n] ?? [],
         };
@@ -803,11 +804,20 @@ export class World extends DurableObject {
     const recent = this.sql.exec('SELECT * FROM ticks ORDER BY n DESC LIMIT ?', ticks).toArray();
     if (!admin) {
       const hiddenKinds = new Set((bible.conditions ?? []).filter((c) => c.hidden).map((c) => c.name));
+      const hiddenThings = new Set((bible.things ?? []).filter((t) => t.hidden).map((t) => String(t.name ?? '').trim()));
       const view = {
         // Who starts with which condition stays out (some are hidden); the kinds of condition are common knowledge.
-        bible: { ...bible, characters: bible.characters.map(({ secret, goal, drives, conditions, ...rest }) => rest), gameMasterStyle: undefined, bonds: undefined },
+        bible: {
+          ...bible,
+          characters: bible.characters.map(({ secret, goal, drives, conditions, ...rest }) => rest),
+          // Things in plain sight, without who started with them; those the bible hides are left out altogether.
+          things: (bible.things ?? []).filter((t) => !t.hidden).map(({ heldBy, place, ...rest }) => rest),
+          gameMasterStyle: undefined,
+          bonds: undefined,
+        },
         state: {
           needs: state.needs,
+          things: Object.fromEntries(Object.entries(state.things ?? {}).filter(([name]) => !hiddenThings.has(name))),
           stock: state.stock,
           countdowns: state.countdowns,
           meters: (state.meters ?? []).map(({ name, value }) => ({ name, value })),
@@ -1024,7 +1034,7 @@ export class World extends DurableObject {
    * the next hour they're awake), or a change to the common stores or a deadline, at once (and the narrator is
    * told). With `now`, the next hour runs straight away.
    */
-  async intervene({ kind, target = '', amount = 0, text = '', now = false }, by = 'admin') {
+  async intervene({ kind, target = '', amount = 0, text = '', now = false, opens = '', keeps = '', hidden = false }, by = 'admin') {
     this.count();
     const bible = this.get('bible');
     const state = this.get('state');
@@ -1037,6 +1047,35 @@ export class World extends DurableObject {
     if (kind === 'whisper') {
       if (!state.characters[target]) throw new Error('Whisper to whom?');
       if (!text) throw new Error('Say what they think.');
+    }
+    if (kind === 'thing') {
+      // Something there is only one of comes into a running world: "Name: what it gives whoever holds it".
+      const [first, ...rest] = text.split(':');
+      const name = first.trim().slice(0, 60);
+      const gives = rest.join(':').trim();
+      const people = Object.keys(state.characters);
+      const places = bible.places.map((p) => p.name);
+      const holder = match(people, target);
+      const place = holder ? '' : match(places, target);
+      if (!name || !gives) throw new Error('Write its name, a colon, and what it gives whoever holds it.');
+      if (thingDefs(bible)[name] || match(bible.resources.map((r) => r.name), name)) throw new Error(`There is already something called ${name}.`);
+      if (!holder && !place) throw new Error('Who has it, or where does it lie?');
+      if (holder && state.characters[holder].status === 'dead') throw new Error(`${holder} is dead.`);
+      const door = match(places, opens);
+      if (String(opens).trim() && !door) throw new Error(`"${opens}" is not one of the places.`);
+      const kept = door ? match(bible.resources.map((r) => r.name), keeps) : '';
+      amount = Math.min(MAX_EDGE, Math.max(-MAX_EDGE, amount));
+      bible.things = [...(bible.things ?? []), { name, description: gives, gives, edge: amount, opens: door, heldBy: '', place: '', hidden: !!hidden, madeAt: this.lastTick() + 1 }];
+      if (kept) bible.resources = bible.resources.map((r) => (r.name === kept ? { ...r, keptAt: door } : r));
+      state.things = { ...(state.things ?? {}), [name]: holder ? { holder } : { place } };
+      const news = `Something new matters in this world: ${name}. ${holder ? `${holder} has it` : `It lies at ${place}`}. ${gives}${door ? ` It opens ${door}, which is now closed to anyone without it${kept ? `, and the common stock of ${kept} is kept there` : ''}.` : ''}`;
+      // Hidden: only the narrator and whoever has it learn of it.
+      if (hidden) state.unseen = [...(state.unseen ?? []), news];
+      else state.notes = [...(state.notes ?? []), news];
+      this.set('bible', bible);
+      this.set('state', state);
+      [target, status] = [holder || place, 'done'];
+      text = `${name}: ${gives}${door ? ` (opens ${door}${kept ? `, where the stock of ${kept} is kept` : ''})` : ''}`;
     }
     if (kind === 'stores' || kind === 'countdown') {
       if (!amount) throw new Error('By how much?');

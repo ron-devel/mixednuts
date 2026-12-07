@@ -4,7 +4,8 @@
 //
 // `respond({ kind, request, system, prompt, name })` gives the reply for one call: an object (the JSON the
 // model would write), or { refusal: true }, or { error: 500, message }. `kind` is 'bible', 'decision',
-// 'narration', 'chronicle', 'life' or 'summaries'; `name` is the character, for decisions and lives.
+// 'reply' (a turn in the hour's talk), 'narration', 'chronicle', 'life' or 'summaries'; `name` is the character,
+// for decisions, replies and lives.
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -12,6 +13,7 @@ const kindOf = (request) => {
   const props = request.output_config?.format?.schema?.properties ?? {};
   if ('premise' in props) return 'bible';
   if ('intention' in props) return 'decision';
+  if ('done' in props) return 'reply';
   if ('effects' in props) return 'narration';
   if ('text' in props && 'title' in props) return 'chronicle';
   if ('life' in props) return 'life';
@@ -75,6 +77,20 @@ export async function defaultResponder({ kind, prompt, name }) {
     const bible = { ...placeholderBible(seed), premise: `A world from the fake Claude, grown from "${seed}".`, needs: [] };
     // A seed with "feast" in it: bread for months, which the check should catch and have put right.
     if (/feast/i.test(seed)) return { ...bible, needs: ['hunger'], resources: bible.resources.map((r) => (r.name === 'bread' ? { ...r, worldStock: 900 } : r)) };
+    // A seed with "key" in it: one key that opens the place where the bread is kept, and a lucky coin lying about.
+    if (/\bkey\b/i.test(seed)) {
+      const [keeper] = bible.characters;
+      const store = bible.places[0].name;
+      return {
+        ...bible,
+        needs: ['hunger'],
+        resources: bible.resources.map((r) => (r.name === 'bread' ? { ...r, worldStock: 30, keptAt: store } : r)),
+        things: [
+          { name: 'the Storehouse Key', description: 'An iron key on a leather loop.', gives: `It opens ${store}, where the bread is kept: whoever carries it decides who eats.`, edge: 0, opens: store, heldBy: keeper.name, place: '', hidden: false },
+          { name: 'the Lucky Coin', description: 'A worn silver coin with a hole in it.', gives: 'Things go its holder\'s way a little more often.', edge: 2, opens: '', heldBy: '', place: bible.places[1].name, hidden: true },
+        ],
+      };
+    }
     if (!/vampire/i.test(seed)) return bible;
     // A seed with "vampire" in it: a world with a need, conditions and a meter of its own, to try them locally.
     const [first, second] = bible.characters;
@@ -99,12 +115,29 @@ export async function defaultResponder({ kind, prompt, name }) {
       ? { thought: `I wonder what ${other} knows.`, intention: `Talk with ${other}.`, say: `Morning, ${other}.`, mood: 'curious' }
       : { thought: 'Too quiet here.', intention: 'Walk to the square.', say: '', mood: 'restless' };
   }
+  if (kind === 'reply') {
+    // Two lines each at most: an answer, then a goodbye; whoever holds a key is asked for it once and refuses.
+    const lines = [...prompt.matchAll(/^- (.+?): "(.*)"$/gm)].map((m) => ({ who: m[1], say: m[2] }));
+    const mine = lines.filter((l) => l.who === 'You').length;
+    const last = lines.at(-1)?.who ?? 'you';
+    if (mine >= 2) return { say: '', thought: 'Enough said.', act: '', done: true };
+    if (/# You alone hold\n- the Storehouse Key/.test(prompt) && !mine) return { say: `The key stays with me, ${last}.`, thought: 'They all want it.', act: '', done: false };
+    return mine
+      ? { say: `Well. I should get on, ${last}.`, thought: 'Nothing more to learn here.', act: 'I go back to what I was doing.', done: true }
+      : { say: `And to you, ${last}. What brings you here?`, thought: `What does ${last} want?`, act: '', done: false };
+  }
   if (kind === 'narration') {
     const tries = [...prompt.matchAll(/^- (.+?) \(dice (\d+)\/20\) tries: (.*?)(?: Says:| Thinks:)/gm)].map((m) => ({ name: m[1], roll: +m[2], what: m[3] }));
     const effects = tries
       .filter((t) => /Walk to the square/.test(t.what))
       .map((t) => ({ type: 'move', character: t.name, target: 'the square', key: '', amount: 0, text: '' }));
     // In a world with a meter and conditions (the fake's vampire world): the meter creeps, and a very bad roll wounds.
+    // A thing lying where someone stands is picked up by the first of them (the fake's world with a key).
+    const lying = [...prompt.matchAll(/^- (.+?)(?: \(hidden[^)]*\))?: lies at (.+?)\./gm)].map((m) => ({ thing: m[1], place: m[2] }));
+    for (const l of lying) {
+      const finder = tries.find((t) => new RegExp(`^- ${t.name}: awake.*?, at ${l.place}[;,]`, 'm').test(prompt));
+      if (finder) effects.push({ type: 'take', character: finder.name, target: '', key: l.thing, amount: 1, text: 'found on the ground' });
+    }
     const meter = prompt.match(/^- (The town's suspicion): \d+\/100$/m)?.[1];
     if (meter && tries.length) effects.push({ type: 'meter', character: '', target: '', key: meter, amount: 2, text: 'talk in the square' });
     if (meter) for (const t of tries.filter((x) => x.roll <= 2)) effects.push({ type: 'condition', character: t.name, target: '', key: 'wounded', amount: 1, text: 'a fall on the ice' });

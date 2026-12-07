@@ -133,6 +133,28 @@ function conditionTags(c) {
   return box;
 }
 
+/**
+ * The things there is only one of that someone holds, as tags, or null. `things` is where each is: now (an object
+ * by name) or in a past hour (a list); those the world hides are only sent to admins, and marked.
+ */
+function thingsWith(name, things) {
+  const hidden = new Set((state?.bible?.things ?? []).filter((t) => t.hidden).map((t) => t.name));
+  const list = Array.isArray(things) ? things : Object.entries(things ?? {}).map(([n, at]) => ({ name: n, ...at }));
+  return list.filter((t) => t.holder === name).map((t) => ({ name: t.name, hidden: t.hidden ?? hidden.has(t.name) }));
+}
+function thingTags(name, things) {
+  const held = thingsWith(name, things);
+  if (!held.length) return null;
+  const box = el('div', null, 'tags');
+  for (const t of held) {
+    const def = state?.bible?.things?.find((x) => x.name === t.name) ?? {};
+    const tag = el('span', `◆ ${t.name}${t.hidden ? ' · hidden' : ''}`, `tag prize${t.hidden ? ' secret' : ''}`);
+    tag.title = [def.gives || def.description, def.opens && `Opens ${def.opens}.`, def.edge && `On the dice: ${signed(def.edge)}.`].filter(Boolean).join(' ');
+    box.append(tag);
+  }
+  return box;
+}
+
 /** One card per character: what anyone could see; for admins, their mind too. */
 function pictureOf(id, alt, className) {
   const img = el('img', null, className);
@@ -157,7 +179,7 @@ function renderChronicle(view) {
   );
 }
 
-function card(name, c, sheet, admin, portrait) {
+function card(name, c, sheet, admin, portrait, things) {
   const div = el('div', null, `card ${c.status}`);
   div.dataset.name = name;
   if (portrait) div.append(pictureOf(portrait, `Portrait of ${name}`, 'portrait'));
@@ -167,6 +189,8 @@ function card(name, c, sheet, admin, portrait) {
   div.append(el('div', `at ${c.location}`), el('div', `carries ${amounts(c.holdings)}`, 'small'));
   const tags = conditionTags(c);
   if (tags) div.append(tags);
+  const prizes = thingTags(name, things);
+  if (prizes) div.append(prizes);
   for (const [need, value] of Object.entries(c.needs ?? {})) div.append(needBar(need, value));
   // Their thread through the story: every hour they spoke, newest first; a click goes to that hour.
   const spoke = timeline.rows().filter((r) => r.voices?.[name]?.say).reverse();
@@ -213,7 +237,7 @@ function renderPeople(view) {
   if (!world) return;
   $('cards').replaceChildren(
     ...Object.entries(world.characters).map(([name, c]) =>
-      card(name, c, bible.characters.find((x) => x.name === name), view.me.admin, view.pictures?.portrait?.[name]),
+      card(name, c, bible.characters.find((x) => x.name === name), view.me.admin, view.pictures?.portrait?.[name], world.things),
     ),
   );
 }
@@ -265,12 +289,17 @@ function render(view) {
   $('setting').textContent = [bible.setting, bible.tone].filter(Boolean).join(' ');
   $('plan-box').hidden = !bible.map;
   $('plan').textContent = bible.map ?? '';
-  $('places').replaceChildren(...bible.places.map((p, i) => el('li', `${bible.map ? `${String.fromCharCode(65 + i)} · ` : ''}${p.name}: ${p.description}`)));
+  const keyOf = (place) => (bible.things ?? []).find((t) => t.opens === place)?.name;
+  $('places').replaceChildren(...bible.places.map((p, i) => el('li', `${bible.map ? `${String.fromCharCode(65 + i)} · ` : ''}${p.name}: ${p.description}${keyOf(p.name) ? ` Closed to anyone without ${keyOf(p.name)}.` : ''}`)));
   // A world's own rules: its needs, the conditions people can be in, and what rises and falls for everyone.
   const rules = [
     ...(bible.worldNeeds ?? []).map((n) => `${n.name} (a need${n.onlyWith ? ` of anyone who is ${n.onlyWith}` : ''}): ${n.description}`),
     ...(bible.conditions ?? []).map((k) => `${k.name} (a condition${k.hidden ? ', hidden from others' : ''}): ${k.description}`),
     ...(bible.meters ?? []).map((m) => `${m.name} (0 to 100): ${m.description}${m.atFull ? ` At 100: ${m.atFull}` : ''}${m.atEmpty ? ` At 0: ${m.atEmpty}` : ''}`),
+    ...(bible.things ?? []).map(
+      (t) => `${t.name} (there is only one${t.hidden ? ', and the others can\'t see who has it' : ''}): ${t.gives || t.description}${t.opens ? ` It opens ${t.opens}, closed to everyone else unless its holder is inside.` : ''}${t.edge ? ` On its holder's dice: ${signed(t.edge)}.` : ''}`,
+    ),
+    ...bible.resources.filter((r) => r.keptAt && (bible.things ?? []).some((t) => t.opens === r.keptAt)).map((r) => `The common stock of ${r.name} is kept at ${r.keptAt}: only who can go in there can take from it.`),
   ];
   $('rules-box').hidden = !rules.length;
   $('rules').replaceChildren(...rules.map((r) => el('li', r)));
@@ -389,6 +418,8 @@ function bubbleFor(name, { full }) {
     // How they are: needs (health and the rest, when the world tracks them) and what they carry.
     const tags = conditionTags(c);
     if (tags) b.append(tags);
+    const prizes = thingTags(name, view.state.things);
+    if (prizes) b.append(prizes);
     const needs = Object.entries(c.needs ?? {});
     if (needs.length) {
       const box = el('div', null, 'mini-needs');
@@ -573,30 +604,45 @@ function drawHour(row, told, live) {
   else prose.append(el('p', '…', 'small'));
   parts.push(prose);
 
-  // What was said, place by place (where each speaker was when the hour ended).
-  const voices = Object.entries(row.voices ?? {}).filter(([, v]) => v.say || v.thought);
+  // A line of speech: a face, a name, the words (and for admins, what they thought as they said it).
+  const lineOf = (name, v) => {
+    const line = el('button', null, `line${name === picked ? ' on' : ''}`);
+    line.type = 'button';
+    line.title = `Follow ${name}`;
+    line.addEventListener('click', () => pick(name));
+    const portrait = state.pictures?.portrait?.[name];
+    line.append(portrait ? pictureOf(portrait, '', 'face') : el('span', initialsOf(name), 'face initials'));
+    const words = el('span', null, 'words');
+    words.append(el('strong', firstNameOf(name)));
+    if (v.say) words.append(` “${v.say}”`);
+    if (v.thought) words.append(el('span', v.thought, 'thinks'));
+    if (v.act) words.append(el('span', `After the talk: ${v.act}`, 'does'));
+    if (v.whisper) words.append(el('span', `Whispered: ${v.whisper}`, 'secret small'));
+    line.append(words);
+    return line;
+  };
+  // Where people talked to each other: the exchange, in the order it was said.
+  const talk = row.talk ?? [];
+  const inTalk = new Set(talk.flatMap((t) => t.lines.map((l) => l.who)));
+  for (const t of talk) {
+    const said = el('div', null, 'said talk');
+    said.append(el('h3', `Said at ${t.place}`));
+    for (const l of t.lines) said.append(lineOf(l.who, l));
+    if (t.cut === 'long') said.append(el('p', 'They were still talking when the hour ran out.', 'small'));
+    parts.push(said);
+  }
+  // What else was said, place by place (where each speaker was when the hour ended); for admins, everyone's thoughts.
+  const voices = Object.entries(row.voices ?? {})
+    .map(([name, v]) => [name, inTalk.has(name) ? { act: v.act, whisper: v.whisper } : v])
+    .filter(([, v]) => v.say || v.thought || v.act || v.whisper);
   if (voices.length) {
     const byPlace = {};
     for (const [name, v] of voices) (byPlace[row.snapshot?.characters?.[name]?.location ?? ''] ??= []).push([name, v]);
     const said = el('div', null, 'said');
-    said.append(el('h3', state.me.admin ? 'Said and thought' : 'Said this hour'));
+    said.append(el('h3', talk.length ? (state.me.admin ? 'Also said, thought and done' : 'Also said') : state.me.admin ? 'Said and thought' : 'Said this hour'));
     for (const [place, people] of Object.entries(byPlace)) {
       if (place) said.append(el('div', place, 'said-place'));
-      for (const [name, v] of people) {
-        const line = el('button', null, `line${name === picked ? ' on' : ''}`);
-        line.type = 'button';
-        line.title = `Follow ${name}`;
-        line.addEventListener('click', () => pick(name));
-        const portrait = state.pictures?.portrait?.[name];
-        line.append(portrait ? pictureOf(portrait, '', 'face') : el('span', initialsOf(name), 'face initials'));
-        const words = el('span', null, 'words');
-        words.append(el('strong', name.replace(/^Dr\.? /, '').split(/\s+/)[0]));
-        if (v.say) words.append(` “${v.say}”`);
-        if (v.thought) words.append(el('span', v.thought, 'thinks'));
-        if (v.whisper) words.append(el('span', `Whispered: ${v.whisper}`, 'secret small'));
-        line.append(words);
-        said.append(line);
-      }
+      for (const [name, v] of people) said.append(lineOf(name, v));
     }
     parts.push(said);
   }
@@ -612,6 +658,7 @@ function drawHour(row, told, live) {
   box.replaceChildren(...parts);
   box.scrollTop = 0;
 }
+const firstNameOf = (name) => name.replace(/^Dr\.? /, '').split(/\s+/)[0];
 const initialsOf = (name) =>
   name
     .split(/\s+/)
@@ -661,6 +708,14 @@ function renderHud(view, clock) {
     c.title = [def.description, def.atFull && `At 100: ${def.atFull}`, def.atEmpty && `At 0: ${def.atEmpty}`].filter(Boolean).join(' ');
     chips.push(c);
   }
+  // Things there is only one of: who has each, or where it lies.
+  const where = Array.isArray(view.state.things) ? view.state.things : Object.entries(view.state.things ?? {}).map(([name, at]) => ({ name, ...at }));
+  for (const t of where) {
+    const def = view.bible.things?.find((x) => x.name === t.name) ?? {};
+    const c = chip(`prize${t.hidden ?? def.hidden ? ' secret' : ''}`, el('strong', `◆ ${t.name}`), el('span', t.holder ? firstNameOf(t.holder) : `at ${t.place}`));
+    c.title = [t.holder ? `${t.holder} has it.` : `It lies at ${t.place}.`, def.gives || def.description, def.opens && `Opens ${def.opens}.`, def.edge && `On the dice: ${signed(def.edge)}.`, (t.hidden ?? def.hidden) && 'The others can\'t see who has it.'].filter(Boolean).join(' ');
+    chips.push(c);
+  }
   for (const [what, n] of Object.entries(view.state.stock ?? {})) {
     const c = chip('store', el('strong', String(n)), el('span', what));
     c.title = `In the common stores: ${n} ${what}`;
@@ -694,9 +749,10 @@ function renderCast(view) {
       face.append(portrait ? pictureOf(portrait, '', 'face') : el('span', initialsOf(name), 'face initials'));
       const hungry = (c.needs?.hunger ?? 0) >= 70;
       const hurt = (c.needs?.health ?? 100) <= 50;
-      const kinds = conditionsOf(c).map((k) => k.name);
+      const kinds = [...conditionsOf(c).map((k) => k.name), ...thingsWith(name, view.state.things).map((t) => `has ${t.name}`)];
       const mark = c.status === 'dead' ? '✝' : c.status === 'asleep' ? 'z' : hurt ? '!' : hungry ? '!' : '';
       if (mark) face.append(el('span', mark, `mark${hurt || hungry ? ' warn' : ''}`));
+      if (thingsWith(name, view.state.things).length) face.append(el('span', '◆', 'mark prize'));
       b.append(face, el('span', name.replace(/^Dr\.? /, '').split(/\s+/)[0], 'cast-name'), el('span', c.status === 'awake' ? c.mood : c.status, 'cast-mood'));
       b.title = [`${name}`, c.status === 'awake' ? c.mood : c.status, `at ${c.location}`, hurt ? 'in poor health' : '', hungry ? 'very hungry' : '', ...kinds].filter(Boolean).join(' · ');
       b.addEventListener('click', () => pick(name));
@@ -789,12 +845,17 @@ const GOD_HELP = {
   whisper: ['What if the letter was never sent?', 'A thought that comes to them from nowhere, the next hour they are awake. They remember it.'],
   stores: ['A crate washes ashore.', 'At once. Why (optional): the narrator is told in the next hour.'],
   countdown: ['The storm turns early.', 'Days, at once: minus is sooner. Why (optional): the narrator is told in the next hour.'],
+  thing: [
+    "The Purser's Key: opens the Galley stores, and whoever carries it decides who is let in.",
+    'At once: its name, a colon, and what it gives whoever holds it. Choose who has it (or the place where it lies), what it adds to their dice each hour (-3 to 3, 0 for none), and a place it opens if it is a key: that place is then closed to everyone else unless the holder is inside. Everyone hears of it in the next hour, unless it is hidden.',
+  ],
 };
 function godTargets(kind) {
   if (!state?.bible) return [];
   if (kind === 'whisper') return Object.entries(state.state.characters).filter(([, c]) => c.status !== 'dead').map(([n]) => n);
   if (kind === 'stores') return state.bible.resources.map((r) => r.name);
   if (kind === 'countdown') return (state.state.countdowns ?? []).map((cd) => cd.name);
+  if (kind === 'thing') return [...Object.entries(state.state.characters).filter(([, c]) => c.status !== 'dead').map(([n]) => n), ...state.bible.places.map((p) => p.name)];
   return [];
 }
 function godForm() {
@@ -804,7 +865,15 @@ function godForm() {
   $('god-target').replaceChildren(...targets.map((t) => el('option', t)));
   if (targets.includes(was)) $('god-target').value = was;
   $('god-target').hidden = !targets.length;
-  $('god-amount-label').hidden = !['stores', 'countdown'].includes(kind);
+  $('god-amount-label').hidden = !['stores', 'countdown', 'thing'].includes(kind);
+  $('god-amount-word').textContent = kind === 'thing' ? 'on their dice' : 'by';
+  $('god-amount').min = kind === 'thing' ? -3 : '';
+  $('god-amount').max = kind === 'thing' ? 3 : '';
+  $('god-thing').hidden = kind !== 'thing';
+  if (kind === 'thing' && state?.bible && !$('god-opens').children.length) {
+    $('god-opens').replaceChildren(el('option', 'nothing'), ...state.bible.places.map((p) => el('option', p.name)));
+    $('god-keeps').replaceChildren(el('option', 'nothing'), ...state.bible.resources.map((r) => el('option', r.name)));
+  }
   $('god-text').placeholder = GOD_HELP[kind][0];
   $('god-help').textContent = GOD_HELP[kind][1];
 }
@@ -868,6 +937,9 @@ $('god-form').addEventListener('submit', async (event) => {
     amount: Number($('god-amount').value),
     text: $('god-text').value,
     now: $('god-now').checked,
+    ...($('god-kind').value === 'thing'
+      ? { opens: $('god-opens').value === 'nothing' ? '' : $('god-opens').value, keeps: $('god-keeps').value === 'nothing' ? '' : $('god-keeps').value, hidden: $('god-hidden').checked }
+      : {}),
   });
   if (ok) $('god-text').value = '';
 });
@@ -897,11 +969,13 @@ async function loadHealth() {
     ['Standing still', `${pct(h.pacing.quietShare)} of told hours changed little; ${h.pacing.quietNow} in a row now`],
     ['Feelings', h.feelings.moves ? `${h.feelings.moves} changes (${sizes}); ${Object.entries(h.feelings.byAspect).map(([a, n]) => `${a} ${n}`).join(', ')}` : 'no changes'],
     ['Getting about', `${h.movement.perToldHour} moves a told hour; ${h.movement.alive} alive in ${h.movement.places} places, the biggest group ${h.movement.biggestGroup}`],
+    ['Talk', h.talk?.scenes ? `${h.talk.lines} lines in ${h.talk.scenes} conversations (${h.talk.perToldHour} a told hour, the longest ${h.talk.longest}); ${h.talk.cut} cut short by the limits` : 'no conversations yet'],
+    ...(h.things?.length ? [['Things there is only one of', h.things.join('; ')]] : []),
     ['Supplies', h.supplies.length ? h.supplies.map((s) => `${s.what}: about ${s.days} days`).join('; ') : 'nothing that people live on'],
     ['Dead', h.dead.join(', ') || 'nobody'],
     ['No plan for today', h.goals.noPlan.join(', ') || 'nobody'],
     ['Long-term goal changed', h.goals.changed.join(', ') || 'nobody yet'],
-    ['Cost so far', `$${h.cost.total.toFixed(2)} (${kinds || 'nothing'}); $${h.cost.perToldHour.toFixed(3)} a told hour for the narrator and the minds`],
+    ['Cost so far', `$${h.cost.total.toFixed(2)} (${kinds || 'nothing'}); $${h.cost.perToldHour.toFixed(3)} a told hour for the narrator, the minds and their talk`],
   ];
   $('health-numbers').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
   const seeding = h.check.atSeeding;
