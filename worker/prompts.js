@@ -145,8 +145,11 @@ Your jobs:
 - Director: watch the pacing. After quiet stretches a small complication is welcome; when a lot is happening, let it play out. Respect the world's rules: needs, belongings and stores are real and limited.
 - Keep the story moving. Don't let a standoff repeat unchanged: when someone presses the same thing for a few hours, bring it to a head (they get it, they are refused for good and it costs something, someone else steps in, or something interrupts). People get hungry, tired and bored, and go elsewhere. Small moments move feelings by 1; a betrayal, a rescue, a confession or a humiliation by 2 or 3.
 
+The dice are for you alone: never mention dice, rolls or their numbers in what you write. Readers see only the story.
+
 Write:
 - headline: a few words.
+- summary: one or two plain sentences for someone skimming: what happened this hour that matters, and to whom. No dice, no style.
 - prose: 1 to 3 short paragraphs of vivid, concrete prose in the present tense about what happens this hour. No lists, no headings. Secrets come out slowly, through action and hints.
 - effects: every change to the world this hour, so the world's books stay right. Use only these types, with the fields that apply and "" or 0 for the others:
   - move: character goes to target (a place).
@@ -223,6 +226,14 @@ export function narratorPrompt({ state, tick, recent, decisions, worldRoll, note
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+// Summaries of hours told before the narrator wrote them (worlds older than summaries), a few hours at a time.
+
+export const SUMMARY_SYSTEM = `You summarise hours of a story that a small simulated world tells, one hour at a time, for people skimming its timeline. For each hour you are given, write one or two plain sentences: what happened that matters, and to whom. Use the characters' names. Leave out dice, rolls, style and mood-setting.`;
+
+export function summaryPrompt({ title, hours }) {
+  return `# ${title}\n\n${hours.map((h) => `## Hour ${h.n}, ${h.clock}: ${h.headline}\n${h.prose}`).join('\n\n')}\n\nSummarise each of these ${hours.length} hours, by its number.`;
 }
 
 // The chronicle: the narrator looks back on each day of the world and writes it up as a short blog post.

@@ -4,7 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { claudeMinds } from './claude.js';
 import { addSpend, dayOf, overBudget } from './cost.js';
-import { placeholderMinds } from './placeholder.js';
+import { firstSentence, placeholderMinds } from './placeholder.js';
 import { RECENT_TICKS, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { MEMORIES_AFTER_DAY, applyEffects, clockAt, initialState } from './rules.js';
@@ -13,6 +13,8 @@ import { publicSnapshot, replayHour, salienceOf, snapshotOf, voicesOf } from './
 
 /** What an admin can do to a world, as a minor god. Events and whispers wait for the next hour; the rest is at once. */
 const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown'];
+/** Older hours summarised per call. */
+const SUMMARY_BATCH = 15;
 import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
 
 /** Seconds between painting rounds while pictures are waiting (instead of waiting for the next hour). */
@@ -61,6 +63,7 @@ export class World extends DurableObject {
     this.addColumn('chronicle', 'memo', 'TEXT'); // memory: the narrator's private notes on each day
     this.addColumn('ticks', 'snapshot', 'TEXT'); // timeline: the world after each hour
     this.addColumn('ticks', 'salience', 'REAL'); // timeline: how much the hour mattered
+    this.addColumn('ticks', 'summary', 'TEXT'); // one or two sentences per hour (older hours: retrofitted)
   }
 
   /**
@@ -127,7 +130,7 @@ export class World extends DurableObject {
     const moments = this.pictureIndex().moment;
     const gods = this.godsByTick({ admin, after: Number(after) || 0 });
     return this.sql
-      .exec('SELECT n, clock, headline, salience, snapshot, detail FROM ticks WHERE n > ? ORDER BY n', Number(after) || 0)
+      .exec('SELECT n, clock, headline, summary, salience, snapshot, detail FROM ticks WHERE n > ? ORDER BY n', Number(after) || 0)
       .toArray()
       .map((t) => {
         const snapshot = parse(t.snapshot);
@@ -135,6 +138,7 @@ export class World extends DurableObject {
           n: t.n,
           clock: t.clock,
           headline: t.headline,
+          summary: t.summary ?? '',
           salience: t.salience ?? 0,
           moment: moments[t.n] ?? null,
           snapshot: admin ? snapshot : publicSnapshot(snapshot),
@@ -147,7 +151,7 @@ export class World extends DurableObject {
   /** One hour as told (and its workings, for admins). */
   hour(n, { admin = false } = {}) {
     this.count();
-    const t = this.sql.exec('SELECT n, at, clock, roll, headline, prose, detail FROM ticks WHERE n = ?', Number(n)).toArray()[0];
+    const t = this.sql.exec('SELECT n, at, clock, roll, headline, summary, prose, detail FROM ticks WHERE n = ?', Number(n)).toArray()[0];
     if (!t) return null;
     const { detail, ...rest } = t;
     return admin ? { ...rest, detail: parse(detail) } : rest;
@@ -480,6 +484,37 @@ export class World extends DurableObject {
    * their own memories only), and keeps only the last few memories word for word. A character whose call fails
    * is tried once more; then their memories simply wait for the next day.
    */
+  /**
+   * Hours told before the narrator wrote summaries get one, a batch at a time (Haiku, a fraction of a cent):
+   * nights need no call. An hour the summariser skips gets the first sentence of its prose instead.
+   */
+  async summarizeHours({ batches = 3 } = {}) {
+    if (this.busy || !this.get('bible')) return;
+    const missing = this.sql
+      .exec('SELECT n, clock, headline, prose FROM ticks WHERE summary IS NULL ORDER BY n LIMIT ?', SUMMARY_BATCH * batches)
+      .toArray();
+    if (!missing.length) return;
+    const nights = missing.filter((t) => t.headline === 'The night passes');
+    for (const t of nights) this.sql.exec("UPDATE ticks SET summary = 'Everyone sleeps.' WHERE n = ?", t.n);
+    const told = missing.filter((t) => t.headline !== 'The night passes');
+    const minds = this.minds();
+    if (!told.length || (minds.kind === 'claude' && this.claudeBlocked())) return;
+    const groups = [];
+    for (let i = 0; i < told.length; i += SUMMARY_BATCH) groups.push(told.slice(i, i + SUMMARY_BATCH));
+    const results = await Promise.all(groups.map((hours) => minds.summarize({ title: this.get('bible').title, hours })));
+    let done = 0;
+    results.forEach(({ record, result }, i) => {
+      if (minds.kind === 'claude') this.recordCall(record, this.lastTick());
+      if (!result) return this.event('error', `summaries not written: ${record.error ?? 'no answer'}`);
+      const byN = new Map((result.summaries ?? []).map((s) => [Number(s.n), String(s.summary ?? '').trim()]));
+      for (const t of groups[i]) {
+        this.sql.exec('UPDATE ticks SET summary = ? WHERE n = ?', (byN.get(t.n) || firstSentence(t.prose)).slice(0, 400), t.n);
+        done++;
+      }
+    });
+    if (done) this.event('summaries', `${done} older hours summarised`);
+  }
+
   async writeLives() {
     const due = this.get('livesDue');
     if (!due || this.busy) return;
@@ -569,6 +604,7 @@ export class World extends DurableObject {
       await this.paintSome();
       await this.writeChronicle();
       await this.writeLives();
+      await this.summarizeHours();
       this.backfillTimeline();
     } catch (error) {
       this.event('error', `tick failed: ${error?.message ?? error}`);
@@ -633,8 +669,8 @@ export class World extends DurableObject {
 
       const tick = { ...hour.tick, at: new Date().toISOString() };
       this.sql.exec(
-        'INSERT INTO ticks (n, at, clock, roll, headline, prose, detail, snapshot, salience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.prose, json(tick.detail), json(snapshotOf(hour.state)), salienceOf(tick.detail),
+        'INSERT INTO ticks (n, at, clock, roll, headline, summary, prose, detail, snapshot, salience) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.summary || null, tick.prose, json(tick.detail), json(snapshotOf(hour.state)), salienceOf(tick.detail),
       );
       this.set('state', hour.state);
       // Delivered: the events, and the whispers of those who thought this hour (the others wait).

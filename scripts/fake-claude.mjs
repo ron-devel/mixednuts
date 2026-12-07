@@ -4,7 +4,7 @@
 //
 // `respond({ kind, request, system, prompt, name })` gives the reply for one call: an object (the JSON the
 // model would write), or { refusal: true }, or { error: 500, message }. `kind` is 'bible', 'decision',
-// 'narration', 'chronicle' or 'life'; `name` is the character, for decisions and lives.
+// 'narration', 'chronicle', 'life' or 'summaries'; `name` is the character, for decisions and lives.
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -15,6 +15,7 @@ const kindOf = (request) => {
   if ('effects' in props) return 'narration';
   if ('text' in props && 'title' in props) return 'chronicle';
   if ('life' in props) return 'life';
+  if ('summaries' in props) return 'summaries';
   return 'unknown';
 };
 
@@ -43,6 +44,10 @@ export async function startFakeClaude({ respond = defaultResponder, port = 0 } =
 
     if (reply?.error) return send(reply.error, { type: 'error', error: { type: 'api_error', message: reply.message ?? 'Fake failure' } });
     if (reply?.refusal) return message([], 'refusal', { stop_details: { type: 'refusal', category: 'cyber', explanation: 'Fake refusal' } });
+    // Like the real API, every required field is there: scripts written before a field existed get a blank one.
+    const schema = request.output_config?.format?.schema;
+    const blank = { string: '', number: 0, boolean: false, array: [], object: {} };
+    for (const key of schema?.required ?? []) if (reply && !(key in reply)) reply[key] = blank[schema.properties[key]?.type] ?? '';
     const text = JSON.stringify(reply);
     usage.output_tokens = Math.ceil(text.length / 4);
     return message([{ type: 'text', text }], 'end_turn');
@@ -76,6 +81,7 @@ export async function defaultResponder({ kind, prompt, name }) {
       .map((t) => ({ type: 'move', character: t.name, target: 'the square', key: '', amount: 0, text: '' }));
     return {
       headline: tries.length ? `${tries[0].name} and the others` : 'Quiet',
+      summary: tries.length ? `${tries.map((t) => t.name).join(', ')} go about their hour.` : 'Nothing happens.',
       prose: tries.map((t) => `${t.name} tries to ${t.what.replace(/\.$/, '').toLowerCase()}${t.roll >= 15 ? ', and it goes well' : t.roll <= 5 ? ', and it goes badly' : ''}.`).join(' ') || 'Nothing happens.',
       effects,
       witnessed: tries.map((t) => ({ character: t.name, memory: `I tried to ${t.what.replace(/\.$/, '').toLowerCase()}.` })),
@@ -93,6 +99,9 @@ export async function defaultResponder({ kind, prompt, name }) {
   if (kind === 'life') {
     const day = prompt.match(/^Day (\d+)/)?.[1] ?? '?';
     return { life: `I am ${name}. By the end of day ${day} I had seen ${prompt.split('\n').filter((l) => l.startsWith('- ')).length} things worth remembering.` };
+  }
+  if (kind === 'summaries') {
+    return { summaries: [...prompt.matchAll(/^## Hour (\d+), .*?\): (.*)$/gm)].map((m) => ({ n: Number(m[1]), summary: `In short: ${m[2]}.` })) };
   }
   return { error: 400, message: `The fake Claude doesn't know this kind of request (${kind})` };
 }

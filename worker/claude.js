@@ -6,17 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { costOf } from './cost.js';
-import {
-  BIBLE_SYSTEM,
-  biblePrompt,
-  characterSystem,
-  chroniclePrompt,
-  chronicleSystem,
-  lifePrompt,
-  narratorPrompt,
-  narratorSystem,
-  perceptionPrompt,
-} from './prompts.js';
+import { BIBLE_SYSTEM, biblePrompt, characterSystem, chroniclePrompt, chronicleSystem, lifePrompt, narratorPrompt, narratorSystem, perceptionPrompt, SUMMARY_SYSTEM, summaryPrompt } from './prompts.js';
 import { ASPECTS, EFFECT_TYPES, NEEDS } from './rules.js';
 
 /** Opus writes the bible once per world (people, motives, secrets: everything else grows from it). */
@@ -78,7 +68,8 @@ const Decision = z.object({
 
 const Narration = z.object({
   headline: z.string().describe('A few words'),
-  prose: z.string().describe('1 to 3 short paragraphs, present tense'),
+  summary: z.string().describe('One or two plain sentences: what happened this hour that matters, and to whom'),
+  prose: z.string().describe('1 to 3 short paragraphs, present tense, no dice'),
   effects: z.array(
     z.object({
       type: z.enum(EFFECT_TYPES),
@@ -104,6 +95,10 @@ const Chronicle = z.object({
   text: z.string().describe('The day as a short blog post: 2 to 5 paragraphs'),
 });
 
+const Summaries = z.object({
+  summaries: z.array(z.object({ n: z.number(), summary: z.string() })),
+});
+
 const Life = z.object({
   life: z.string().describe('Your life so far, in the first person: 4 to 8 sentences'),
 });
@@ -115,6 +110,7 @@ const FORMATS = {
   narration: betaZodOutputFormat(Narration),
   chronicle: betaZodOutputFormat(Chronicle),
   life: betaZodOutputFormat(Life),
+  summaries: betaZodOutputFormat(Summaries),
 };
 
 /**
@@ -205,6 +201,16 @@ export function claudeMinds({ apiKey, baseURL }) {
         prompt: chroniclePrompt({ day, ticks }),
         format: FORMATS.chronicle,
         effort: 'medium',
+      }),
+    // Retrofitting summaries for hours told before there were any: cheap, a batch at a time.
+    summarize: ({ title, hours }) =>
+      call(client, {
+        purpose: `summaries of hours ${hours[0].n} to ${hours.at(-1).n}`,
+        model: CHARACTER_MODEL,
+        system: [SUMMARY_SYSTEM],
+        prompt: summaryPrompt({ title, hours }),
+        format: FORMATS.summaries,
+        effort: 'low',
       }),
     // Same system as the character's hours (so it's read from the cache), their own memories only.
     recallLife: ({ bible, name, day, life, memories }) =>

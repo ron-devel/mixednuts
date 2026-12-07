@@ -19,6 +19,7 @@ window.SimTimeline = (() => {
     let playing = null;
 
     const label = make('div', { class: 'tl-label' });
+    const summary = make('p', { class: 'tl-summary' });
     const play = make('button', { type: 'button', class: 'tl-play' }, 'Play');
     const live = make('button', { type: 'button', class: 'tl-live' }, 'Now');
     const head = make('div', { class: 'tl-head' });
@@ -27,7 +28,15 @@ window.SimTimeline = (() => {
     const days = make('div', { class: 'tl-days' });
     const range = make('input', { type: 'range', class: 'tl-range', min: 1, max: 1, value: 1, 'aria-label': 'Hour of the world' });
     const points = make('div', { class: 'tl-points' });
-    root.replaceChildren(head, bars, days, range, points);
+    const legend = make('p', { class: 'tl-legend' });
+    legend.append(
+      'Each bar is an hour, taller when more changed in it (feelings, belongings, goals, deadlines, deaths). ',
+      make('span', { class: 'tl-key moment' }),
+      ' an hour with a picture. ',
+      make('span', { class: 'tl-key god' }),
+      ' the gods stepped in. Drag across the bars, or Play, to watch it again.',
+    );
+    root.replaceChildren(head, summary, bars, days, range, points, legend);
 
     const select = (n, { quiet = false } = {}) => {
       const last = rows.at(-1)?.n ?? 0;
@@ -99,7 +108,7 @@ window.SimTimeline = (() => {
           // Square root, so a quiet hour still shows next to a dramatic one.
           const h = r.salience > 0 ? 8 + 92 * Math.sqrt(r.salience / top) : 3;
           const rect = make('svg:rect', { x: r.n - first + 0.1, y: 100 - h, width: 0.8, height: h, class: `${r.moment ? 'moment' : ''}${r.n === viewing ? ' on' : ''}` });
-          rect.append(make('svg:title', {}, `${r.clock}: ${r.headline}`));
+          rect.append(make('svg:title', {}, `${r.clock}: ${r.headline}${r.summary ? `\n${r.summary}` : ''}`));
           return rect;
         }),
         // A mark above the hours the gods touched.
@@ -126,12 +135,13 @@ window.SimTimeline = (() => {
       range.max = last;
       range.value = viewing ?? last;
       const shown = rowOf(viewing) ?? rows.at(-1);
-      label.textContent = viewing == null ? `Now · ${shown.clock}` : `${shown.clock} · ${shown.headline}`;
+      label.textContent = viewing == null ? `Now · ${shown.clock} · ${shown.headline}` : `${shown.clock} · ${shown.headline}`;
+      summary.textContent = shown.summary ?? '';
       live.disabled = viewing == null;
       points.replaceChildren(
         make('span', { class: 'tl-points-label' }, 'Turning points:'),
         ...turningPoints().map((r) => {
-          const b = make('button', { type: 'button', class: r.n === viewing ? 'on' : '' }, `${r.clock.replace(/ \(.*\)/, '')} · ${r.headline}`);
+          const b = make('button', { type: 'button', class: r.n === viewing ? 'on' : '', title: r.summary ?? '' }, `${r.clock.replace(/ \(.*\)/, '')} · ${r.headline}`);
           b.addEventListener('click', () => {
             stop();
             select(r.n);

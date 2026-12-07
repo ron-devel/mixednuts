@@ -2,7 +2,7 @@
 // code against the fake Claude (scripts/fake-claude.mjs), where we decide what everyone does.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { startFakeClaude } from '../scripts/fake-claude.mjs';
+import { defaultResponder, startFakeClaude } from '../scripts/fake-claude.mjs';
 import { BIBLE_MODEL, CHARACTER_MODEL, NARRATOR_MODEL, claudeMinds } from './claude.js';
 import { placeholderBible, placeholderMinds } from './placeholder.js';
 import { FULL_DAYS, bibleText, characterSystem, narratorPrompt, narratorSystem, perceptionPrompt, storySoFar } from './prompts.js';
@@ -142,6 +142,23 @@ test('sleep heals when not hungry; the narrator hears what the rules refused; pl
   const story = storySoFar([{ day: 1, title: 'One', text: 'First paragraph.\n\nSecond.', memo: 'x' }, { day: 2, title: 'Two', text: 'T', memo: 'x' }, { day: 3, title: 'Three', text: 'T', memo: 'x' }]);
   assert.match(story, /## Day 1: One\nFirst paragraph\./, 'a placeholder note falls back to the entry');
   assert.doesNotMatch(story, /Your notes: x/);
+});
+
+test('summaries: the narrator writes one per hour and never mentions dice; older hours are summarised in batches', async () => {
+  const bible = tinyBible();
+  const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
+  script = ({ kind }) =>
+    kind === 'decision'
+      ? { thought: '.', intention: 'Trim the wick.', say: '', mood: 'calm' }
+      : { headline: 'Light', summary: 'Ada trims the wick and the light holds.', prose: 'The flame steadies.', effects: [], witnessed: [], moment: NO_MOMENT };
+  const hour = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(4) });
+  assert.equal(hour.tick.summary, 'Ada trims the wick and the light holds.');
+  assert.match(narratorSystem(bible)[0], /never mention dice, rolls or their numbers/);
+
+  script = defaultResponder;
+  const { result } = await minds.summarize({ title: 'Two at the lighthouse', hours: [{ n: 3, clock: 'Day 1, 10:00 (morning)', headline: 'A storm', prose: 'Rain.' }, { n: 5, clock: 'Day 1, 12:00 (afternoon)', headline: 'Bread', prose: 'Tom eats.' }] });
+  assert.deepEqual(result.summaries.map((x) => x.n), [3, 5]);
+  assert.equal(fake.calls.at(-1).request.model, CHARACTER_MODEL, 'cheap: Haiku');
 });
 
 test('the hour passes: hunger, starving, sleep at 23, waking at 6, countdowns at midnight, death', () => {

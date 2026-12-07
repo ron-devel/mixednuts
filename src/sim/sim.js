@@ -61,7 +61,8 @@ function hourDetail(detail) {
 function tickItem(tick, isNew = false) {
   const li = el('li', null, isNew ? 'new' : '');
   li.dataset.n = tick.n;
-  li.append(el('div', `${tick.clock} · world dice ${tick.roll}/20`, 'when'), el('h3', tick.headline));
+  li.append(el('div', `${tick.clock}${state?.me?.admin ? ` · world dice ${tick.roll}/20` : ''}`, 'when'), el('h3', tick.headline));
+  if (tick.summary) li.append(el('p', tick.summary, 'summary'));
   const moment = state?.pictures?.moment?.[tick.n];
   if (moment) li.append(pictureOf(moment, tick.headline, 'moment'));
   for (const paragraph of String(tick.prose).split(/\n\s*\n/)) li.append(el('p', paragraph.trim()));
@@ -435,6 +436,7 @@ async function showHour(n) {
     if (timeline.viewing !== n) return;
     const row = timeline.rowOf(n);
     box.replaceChildren(el('div', hour.clock, 'when'), el('h3', hour.headline));
+    if (hour.summary) box.append(el('p', hour.summary, 'summary'));
     if (row?.moment) box.append(pictureOf(row.moment, hour.headline, 'moment'));
     for (const paragraph of String(hour.prose).split(/\n\s*\n/)) box.append(el('p', paragraph.trim()));
     const events = (row?.gods ?? []).filter((g) => g.kind === 'event');

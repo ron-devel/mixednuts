@@ -40,7 +40,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   // Nobody awake and nothing sent by the gods: the night passes without asking anyone (and costs nothing).
   let told;
   if (!who.length && !events.length) {
-    told = { headline: 'The night passes', prose: `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.`, effects: [], witnessed: [] };
+    told = { headline: 'The night passes', summary: 'Everyone sleeps.', prose: `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.`, effects: [], witnessed: [] };
   } else {
     const { record, result } = await minds.narrate({ bible, story, state: next, tick, recent, decisions, worldRoll, notes, momentsLeft, events });
     records.push(record);
@@ -74,6 +74,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
       clock: clockAt(tick).label,
       roll: worldRoll,
       headline: String(told.headline ?? '').slice(0, 120),
+      summary: String(told.summary ?? '').trim().slice(0, 400),
       prose: String(told.prose ?? ''),
       detail: { decisions, worldRoll, notes, applied, rejected, witnessed: told.witnessed ?? [], moment, gods: { events, whispers: whispered } },
     },

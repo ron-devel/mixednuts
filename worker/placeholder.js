@@ -187,11 +187,15 @@ export function placeholderNarration({ bible, state, tick, decisions, worldRoll,
   return {
     moment: big ? { picture: true, scene: big.line, people: inIt } : { picture: false, scene: '', people: [] },
     headline: night ? 'The night passes' : told[0] ? headlineOf(told[0].line) : 'A quiet hour',
+    summary: night ? 'Everyone sleeps.' : told.slice(0, 2).map((e) => e.line).join(' ') || 'A quiet hour.',
     prose: night ? `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.` : [r.pick(WEATHER), ...told.map((e) => e.line)].join(' '),
     effects,
     witnessed,
   };
 }
+
+/** The first sentence of some prose (a summary when there is no better one). */
+export const firstSentence = (prose) => (String(prose ?? '').match(/^.*?[.!?](?=\s|$)/s)?.[0] ?? String(prose ?? '')).trim().slice(0, 300);
 
 /** The first clause of a line, as a headline. */
 const headlineOf = (line) => line.split(/[,.]/)[0].replace(/ (?:from|for|at|in|and finds)$/, '').trim();
@@ -211,6 +215,7 @@ export function placeholderMinds() {
         text: ticks.filter((t) => t.headline !== 'The night passes').map((t) => `${t.clock.split(', ')[1]}: ${t.headline}.`).join(' ') || 'A quiet day.',
         memo: `Day ${day}: ${ticks.length} hours told.`,
       }),
+    summarize: async ({ hours }) => free('summaries', { summaries: hours.map((h) => ({ n: h.n, summary: firstSentence(h.prose) })) }),
     // The placeholder keeps the gist: the last few memories, added to what came before.
     recallLife: async ({ name, day, life, memories }) =>
       free(`life of ${name}, day ${day}`, { life: [life, ...memories.slice(-3)].filter(Boolean).join(' ').slice(-800) }),
