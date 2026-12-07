@@ -197,7 +197,7 @@ export function claudeMinds({ apiKey, baseURL }) {
         purpose: `mind of ${name}`,
         model: CHARACTER_MODEL,
         system: characterSystem(bible, name, state.characters[name].life),
-        prompt: perceptionPrompt({ state, name, tick, whisper }),
+        prompt: perceptionPrompt({ bible, state, name, tick, whisper }),
         format: FORMATS.decision,
         effort: 'low',
       }),

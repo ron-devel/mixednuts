@@ -127,3 +127,38 @@ export function routeOn(plan, from, to) {
   }
   return null;
 }
+
+/** How far apart two places count as, from the cells between them. */
+export const howFar = (gap) => (gap <= 1 ? 'next door' : gap <= 6 ? 'short' : 'long');
+
+/**
+ * How far every place is from every other, walking: { from: { to: { gap, how, via } } }. `gap`: the cells
+ * walked between the two (0 when they touch), `how`: 'next door', 'short' or 'long', `via`: the other places the
+ * way passes through, in order. Places with no way between them are a long walk with no gap.
+ */
+export function distancesOf(plan) {
+  const result = {};
+  for (const [from, a] of Object.entries(plan.places)) {
+    result[from] = {};
+    // Outwards from every cell of the place at once: the first cell of another place reached is the nearest.
+    const came = new Map(a.cells.map((c) => [key(...c), null]));
+    const queue = [...a.cells];
+    for (const cell of queue) {
+      const here = plan.at(...cell);
+      if (here !== from && plan.places[here] && !result[from][here]) {
+        const between = [];
+        for (let c = came.get(key(...cell)); c && plan.at(...c) !== from; c = came.get(key(...c))) between.unshift(plan.at(...c));
+        const via = [...new Set(between.filter((n) => n !== '.' && n !== here))];
+        result[from][here] = { gap: between.filter((n) => n !== here).length, how: howFar(between.filter((n) => n !== here).length), via };
+      }
+      for (const [dx, dy] of AROUND) {
+        const next = [cell[0] + dx, cell[1] + dy];
+        if (came.has(key(...next)) || !plan.walkable(...next)) continue;
+        came.set(key(...next), cell);
+        queue.push(next);
+      }
+    }
+    for (const to of Object.keys(plan.places)) if (to !== from) result[from][to] ??= { gap: null, how: 'long', via: [] };
+  }
+  return result;
+}

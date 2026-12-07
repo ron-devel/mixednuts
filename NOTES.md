@@ -30,7 +30,7 @@ Longer-lived state: what is in progress, and what was decided and why.
 ## Ideas for later
 
 - **Skinned 3D models with animation clips** (owner's idea, 7 December): the figures are our own shapes moved in code for now (v31). If models are wanted, use a CC0 pack (Quaternius, Kenney): Mixamo's licence lets files be used in a project but not handed on, and this repository is public.
-- **The map could do more** (after v32, where the bible's text map lays out the 3D world): lay out the 2D map from it too; tell the narrator and the characters the distances, so a far place costs time and privacy becomes a real choice.
+- **The map could do more** (after v33): lay out the 2D map from it too. Distance is told to the minds and sightings on the way are kept by code, but nothing stops the narrator moving someone far and back within an hour: watch the next export for whether it respects "a long walk takes a good part of the hour".
 - **From the design review (7 December), not built yet:** stakes that bite (the liner has 895 bricks and deadlines 42 and 117 days off, so nothing presses: bibles should set stores for days, not months, and a deadline inside the first week); nights in one line instead of 7 empty hours, and people who keep different hours; an event deck the narrator draws from on quiet days; letting visitors see one mind a day (a "diary") since thoughts are the best part and only admins see them; visitors voting on the next god event; an ending (worlds that conclude and get an epilogue).
 All written up in `design/ideas.md`: the daily nut (mixednuts grows itself), party games hosted by Claude, email address agents, photo tools, scheduled agents, a second brain, and a chat agent.
 

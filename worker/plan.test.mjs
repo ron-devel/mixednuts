@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startFakeClaude } from '../scripts/fake-claude.mjs';
-import { readPlan, routeOn } from '../src/sim/plan.js';
+import { distancesOf, readPlan, routeOn } from '../src/sim/plan.js';
 import { claudeMinds } from './claude.js';
+import { geographyText, nearbyText, sightings } from './geography.js';
 import { PLACEHOLDER_MAP, placeholderBible } from './placeholder.js';
-import { BIBLE_SYSTEM, mapPrompt } from './prompts.js';
+import { BIBLE_SYSTEM, NARRATOR_SYSTEM, bibleText, characterSystem, mapPrompt, perceptionPrompt } from './prompts.js';
+import { initialState } from './rules.js';
 
 const PLACES = ['the harbour', 'the square', 'the hut'];
 const MAP = `
@@ -93,4 +95,73 @@ test('Claude is asked for a map with the places by letter, and told what was wro
   assert.match(prompt, /Your last drawing had problems:\n- D \(the lighthouse path\) is not on the map\./);
   assert.ok(!mapPrompt({ bible }).includes('last drawing'));
   assert.ok(!prompt.includes(bible.characters[0].secret), 'the map needs no secrets');
+});
+
+// Distance: the village has the harbour, the square and the inn along the water, and the lighthouse path far off.
+const village = placeholderBible('A fishing village');
+const [harbour, square, inn, path] = village.places.map((p) => p.name);
+
+test('how far places are comes from the map: next door, a short walk, a long walk, and what the way passes', () => {
+  const far = distancesOf(readPlan(village.map, village.places.map((p) => p.name)));
+  assert.equal(far[harbour][square].how, 'short');
+  assert.equal(far[square][path].how, 'long');
+  assert.deepEqual(far[harbour][inn], { gap: 15, how: 'long', via: [square] }, 'the way to the inn leads through the square');
+  assert.deepEqual(far[inn][harbour].via, [square], 'and back');
+  const close = distancesOf(readPlan('AABB....CC', ['a', 'b', 'c']));
+  assert.equal(close.a.b.how, 'next door');
+  assert.equal(close.a.b.gap, 0);
+  assert.deepEqual(close.a.c.via, ['b']);
+  const apart = distancesOf(readPlan('AA BB', ['a', 'b']));
+  assert.deepEqual(apart.a.b, { gap: null, how: 'long', via: [] }, 'no way drawn: far');
+});
+
+test('the narrator and the characters are told how far things are', () => {
+  const text = geographyText(village);
+  assert.match(text, /^## How far things are/);
+  assert.match(text, new RegExp(`- ${harbour}: a short walk to ${square}; a long walk to ${inn} \\(through ${square}\\), ${path}\\.`));
+  assert.ok(bibleText(village).includes(text), 'in the narrator\'s world');
+  assert.ok(characterSystem(village, village.characters[0].name)[0].includes(text), 'and in every character\'s');
+  assert.match(NARRATOR_SYSTEM, /Distance is real/);
+  assert.match(characterSystem(village, village.characters[0].name)[0], /Places lie apart/);
+
+  const old = { ...village, map: undefined };
+  assert.equal(geographyText(old), '', 'a world without a map has no distances');
+  assert.ok(!bibleText(old).includes('How far things are'));
+});
+
+test('a character knows what is near, and hears whether someone is next door', () => {
+  const bible = { ...village, map: 'AABB.......CC\n            .\n            DD' };
+  const state = initialState(bible);
+  const [me, other, third] = Object.keys(state.characters);
+  state.characters[me].location = harbour;
+  state.characters[other].location = square;
+  state.characters[third].location = square;
+  for (const name of Object.keys(state.characters).slice(3)) state.characters[name].location = path;
+  assert.equal(nearbyText(bible, state, me), `Next door: ${square} (you hear 2 people there). A long walk away, out of sight and hearing: ${inn}, ${path}.`);
+  state.characters[other].status = 'asleep';
+  state.characters[third].location = inn;
+  assert.match(nearbyText(bible, state, me), new RegExp(`Next door: ${square} \\(quiet\\)`), 'the sleeping make no sound');
+  assert.match(perceptionPrompt({ bible, state, name: me, tick: 3 }), new RegExp(`You are at ${harbour}\\. Here with you: nobody else\\. Next door: ${square}`));
+  assert.ok(!perceptionPrompt({ bible, state, name: me, tick: 3 }).includes(third), 'but not who is where');
+  assert.equal(nearbyText({ ...bible, map: '' }, state, me), '');
+});
+
+test('someone whose way leads through a place is seen by whoever stayed there, and knows it', () => {
+  const before = initialState(village);
+  const [walker, watcher, sleeper, away] = Object.keys(before.characters);
+  before.characters[walker].location = harbour;
+  before.characters[watcher].location = square;
+  before.characters[sleeper].location = square;
+  before.characters[sleeper].status = 'asleep';
+  before.characters[away].location = path;
+  const after = structuredClone(before);
+  after.characters[walker].location = inn;
+  const seen = sightings(village, before, after);
+  assert.deepEqual(seen, [
+    { character: watcher, memory: `I saw ${walker} on the way from ${harbour} to ${inn} pass through ${square}.` },
+    { character: walker, memory: `On my way to ${inn}, ${watcher} saw me pass through ${square}.` },
+  ]);
+  after.characters[walker].location = path;
+  assert.deepEqual(sightings(village, before, after), [], 'the way to the lighthouse path passes nobody');
+  assert.deepEqual(sightings({ ...village, map: undefined }, before, after), [], 'no map, no sightings');
 });

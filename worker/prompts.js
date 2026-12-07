@@ -2,6 +2,7 @@
 // so far), so the API can keep them in its prompt cache; what changes each hour (the clock, who is where, needs,
 // memories, intentions) is the prompt after them.
 import { ASPECTS, EFFECT_TYPES, clockAt, companions, needWord } from './rules.js';
+import { geographyText, nearbyText } from './geography.js';
 
 /** The ticks the narrator sees in full; days before are in the story so far (the chronicle). */
 export const RECENT_TICKS = 10;
@@ -62,6 +63,7 @@ export function bibleText(bible, { secrets = true } = {}) {
     `## Setting\n${bible.setting}`,
     `## Tone\n${bible.tone}`,
     `## Places\n${places}`,
+    geographyText(bible),
     `## Resources\n${resources}`,
     needs,
     `## People\n${people}`,
@@ -81,6 +83,8 @@ export const characterSystem = (bible, name, life = '') => {
   const shared = `You play a person living in a small simulated world. You are not an assistant and you don't know you are in a simulation. Each hour you decide what you try to do, from your own personality, needs, feelings, goals and secrets.
 
 Stay in character. You only know what you have seen, heard or been told; others' secrets are hidden from you. You may lie, scheme, hesitate, fall in love, hold grudges, help, or change your mind, as your person would. What you try may fail: the world decides the outcome.
+
+Places lie apart (the world may say "How far things are"). Next door, others may overhear you. A long walk takes most of your hour, and people on the way see you pass. To be alone with someone, to hide something or to avoid someone, go somewhere far or empty; to know what is being said, be near.
 
 Life goes on. If you have pushed the same thing for a few hours and it isn't working, do something different: another way, another person, another place, or let it rest and see to something else (food, sleep, work, someone you have neglected). Nobody asks the same question every hour of the day.
 
@@ -126,7 +130,7 @@ function feelingsText(feelings) {
 }
 
 /** What one character perceives and remembers right now (and a thought the gods planted, if any). */
-export function perceptionPrompt({ state, name, tick, whisper = '' }) {
+export function perceptionPrompt({ bible, state, name, tick, whisper = '' }) {
   const c = state.characters[name];
   const clock = clockAt(tick);
   const here = companions(state, name);
@@ -135,7 +139,7 @@ export function perceptionPrompt({ state, name, tick, whisper = '' }) {
     : 'nobody else';
   const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left. ${cd.description}`).join('\n');
   return [
-    `# Now\nIt is ${clock.label}. You are at ${c.location}. Here with you: ${people}.`,
+    `# Now\nIt is ${clock.label}. You are at ${c.location}. Here with you: ${people}.${bible ? ` ${nearbyText(bible, state, name)}`.trimEnd() : ''}`,
     state.needs.length ? `# Your body\n${state.needs.map((n) => `${n}: ${needWord(n, c.needs[n])} (${c.needs[n]}/100)`).join(', ')}` : '',
     `# You carry\n${holdingsText(c.holdings)}`,
     `# What everyone knows is left in common stores\n${holdingsText(state.stock)}`,
@@ -163,6 +167,7 @@ Your jobs:
 - The world itself: weather, animals, crowds and minor people are yours to play.
 - Director: watch the pacing. After quiet stretches a small complication is welcome; when a lot is happening, let it play out. Respect the world's rules: needs, belongings and stores are real and limited.
 - Keep the story moving. Don't let a standoff repeat unchanged: when someone presses the same thing for a few hours, bring it to a head (they get it, they are refused for good and it costs something, someone else steps in, or something interrupts). People get hungry, tired and bored, and go elsewhere. Small moments move feelings by 1; a betrayal, a rescue, a confession or a humiliation by 2 or 3.
+- Distance is real where the world says "How far things are". Next door, people come and go within the hour, and a raised voice is overheard. A long walk takes a good part of the hour: whoever makes one arrives late, does little else this hour, and can't also be back. A way through another place is seen by whoever is awake there. Only the people in a place witness what happens in it: far away, nobody knows until someone tells them, so give "witnessed" lines only to those who were there, or next door for what was loud. Let people use this: to be alone, to hide something, to avoid someone, to arrive too late.
 
 The dice are for you alone: never mention dice, rolls or their numbers in what you write. Readers see only the story.
 

@@ -1,5 +1,6 @@
 // One hour of a world, as plain code: who acts, their dice, their minds, the narrator, the rules. No storage and
 // no clock here; the Durable Object (world.js) loads the state, calls `runHour` and keeps what it returns.
+import { sightings } from './geography.js';
 import { actors, applyEffects, clockAt, eatAlongTheWay, passHour, remember } from './rules.js';
 
 /** How many minds think at once: the free plan allows 6 open connections per invocation. */
@@ -61,6 +62,9 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   next.refused = rejected.slice(0, 6).map((r) => `${[r.effect.type, r.effect.character, r.effect.target && `→ ${r.effect.target}`, r.effect.key].filter(Boolean).join(' ')}: ${r.why}`);
   const moment = momentOf(told.moment, momentsLeft, next);
   remember(next, told.witnessed, clockAt(tick).label);
+  // Where the world has a map, someone whose way led through another place was seen there.
+  const seen = sightings(bible, state, next);
+  remember(next, seen, clockAt(tick).label);
   // A whisper reached whoever decided this hour; they keep it as their own thought.
   const whispered = Object.fromEntries(Object.entries(whispers).filter(([name]) => decisions[name]));
   remember(next, Object.entries(whispered).map(([character, text]) => ({ character, memory: `A thought came to me, from nowhere: ${text}` })), clockAt(tick).label);
@@ -76,7 +80,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
       headline: String(told.headline ?? '').slice(0, 120),
       summary: String(told.summary ?? '').trim().slice(0, 400),
       prose: String(told.prose ?? ''),
-      detail: { decisions, worldRoll, notes, applied, rejected, witnessed: told.witnessed ?? [], moment, gods: { events, whispers: whispered } },
+      detail: { decisions, worldRoll, notes, applied, rejected, witnessed: [...(told.witnessed ?? []), ...seen], moment, gods: { events, whispers: whispered } },
     },
   };
 }
