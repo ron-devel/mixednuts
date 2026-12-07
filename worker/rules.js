@@ -201,11 +201,24 @@ export function applyEffects(state, bible, effects) {
         applied.push({ type, character: who, key: r, amount: n });
       }
     } else if (type === 'use') {
-      const r = bible.resources.find((x) => x.name === match(resources, effect.key));
-      const n = Math.min(Math.max(0, amount), c.holdings[r?.name] ?? 0);
-      if (!r) reject(effect, 'unknown resource');
-      else if (n <= 0) reject(effect, `${who} has no ${r.name}`);
+      // "Eats" with no resource named means the food, where the world has one kind of it.
+      const r = bible.resources.find((x) => x.name === (match(resources, effect.key) || (String(effect.key ?? '').trim() ? '' : onlyFood(state, bible))));
+      if (!r) {
+        reject(effect, 'unknown resource');
+        continue;
+      }
+      // The books follow the story: what they don't carry comes out of the common stores, when it is there.
+      const wanted = Math.max(1, amount);
+      const own = Math.min(wanted, c.holdings[r.name] ?? 0);
+      const fromStores = Math.min(wanted - own, state.stock[r.name] ?? 0);
+      const n = own + fromStores;
+      if (n <= 0) reject(effect, `${who} has no ${r.name}, and the common stores have none`);
       else {
+        if (fromStores > 0) {
+          state.stock[r.name] -= fromStores;
+          c.holdings[r.name] = (c.holdings[r.name] ?? 0) + fromStores;
+          applied.push({ type: 'take', character: who, key: r.name, amount: fromStores });
+        }
         c.holdings[r.name] -= n;
         const need = match(state.needs, r.relieves);
         if (need) {
@@ -274,24 +287,43 @@ export function applyEffects(state, bible, effects) {
   return { applied, rejected };
 }
 
-/** Adds what each character witnessed to their memories, keeping the most recent ones. */
+/** The resources that still hunger, in a world that tracks it. */
+export function foodsOf(state, bible) {
+  if (!state.needs.includes('hunger')) return [];
+  return bible.resources.filter((r) => match(['hunger'], r.relieves) && num(r.perUnit) > 0).map((r) => r.name);
+}
+/** The world's food, when it has exactly one kind (so "eats" needs no name), or ''. */
+function onlyFood(state, bible) {
+  const foods = foodsOf(state, bible);
+  return foods.length === 1 ? foods[0] : '';
+}
+
+/** From this hunger on, someone who carries food eats it without being told. */
+export const HUNGRY = 70;
+/** From this hunger on it costs health, so nobody waits to be told: they eat, from the common stores if they carry nothing, asleep or not. */
+export const FAMISHED = 80;
+
 /**
- * People eat along the way: anyone awake and very hungry who carries food, and didn't eat this hour, eats one
- * (the way people do, whatever else they're doing). Those without food stay hungry: that's the drama.
+ * People eat along the way, whatever else they're doing: anyone awake and very hungry who carries food and
+ * didn't eat this hour eats one. And nobody starves beside food: whoever is famished eats one, from what they
+ * carry or else from the common stores (a sleeper wakes for it). Real hunger begins when the stores are empty.
  */
 export function eatAlongTheWay(state, bible, appliedThisHour = []) {
-  if (!state.needs.includes('hunger')) return [];
-  const foods = bible.resources.filter((r) => match(['hunger'], r.relieves) && num(r.perUnit) > 0).map((r) => r.name);
+  const foods = foodsOf(state, bible);
+  if (!foods.length) return [];
   const ate = new Set(appliedThisHour.filter((a) => a.type === 'use' && foods.includes(a.key)).map((a) => a.character));
   const meals = [];
   for (const [name, c] of Object.entries(state.characters)) {
-    if (c.status !== 'awake' || ate.has(name) || c.needs.hunger < 70) continue;
-    const food = foods.find((f) => (c.holdings[f] ?? 0) > 0);
+    if (c.status === 'dead' || ate.has(name) || c.needs.hunger < HUNGRY) continue;
+    const famished = c.needs.hunger >= FAMISHED;
+    if (c.status !== 'awake' && !famished) continue;
+    const food = foods.find((f) => (c.holdings[f] ?? 0) > 0) ?? (famished ? foods.find((f) => (state.stock[f] ?? 0) > 0) : undefined);
     if (food) meals.push({ type: 'use', character: name, key: food, amount: 1, text: 'eats along the way' });
   }
-  return applyEffects(state, bible, meals).applied.map((a) => ({ ...a, text: 'eats along the way' }));
+  return applyEffects(state, bible, meals).applied.map((a) => (a.type === 'use' ? { ...a, text: 'eats along the way' } : a));
 }
 
+/** Adds what each character witnessed to their memories, keeping the most recent ones. */
 export function remember(state, witnessed, clockLabel) {
   for (const w of witnessed ?? []) {
     const who = match(Object.keys(state.characters), w.character);
@@ -305,7 +337,7 @@ export function remember(state, witnessed, clockLabel) {
 
 /**
  * The hour passes for every body: hunger rises, energy falls (or comes back in sleep), and starving or
- * exhausted characters lose health. Bedtime and waking, countdowns on a new day, and death. Gives what
+ * exhausted characters lose health (hunger from FAMISHED: 1 an hour, at 100: 2). Bedtime and waking, countdowns on a new day, and death. Gives what
  * happened that the story should know (deaths, people dropping asleep).
  */
 export function passHour(state, nextTick) {
@@ -317,16 +349,22 @@ export function passHour(state, nextTick) {
     const n = c.needs;
     if ('hunger' in n) n.hunger = clamp(n.hunger + (asleep ? 2 : 4), 0, 100);
     if ('energy' in n) n.energy = clamp(n.energy + (asleep ? 10 : -4), 0, 100);
-    if (n.hunger >= 100) n.health -= 5;
-    else if (n.hunger >= 80) n.health -= 2;
+    // Starving kills slowly (about two days at the worst), so there is time to see it and to help.
+    const before = n.health;
+    if (n.hunger >= 100) n.health -= 2;
+    else if (n.hunger >= FAMISHED) n.health -= 1;
+    const starved = before > 0 && n.health <= 0;
     if (n.energy <= 0) n.health -= 1;
     // Sleep heals, when not hungry: slowly (a night gives back about 14).
-    if (asleep && 'health' in n && !(n.hunger >= 70) && !(n.energy <= 10)) n.health += 2;
+    if (asleep && n.health > 0 && !(n.hunger >= 70) && !(n.energy <= 10)) n.health += 2;
     if ('health' in n) n.health = clamp(n.health, 0, 100);
     if (n.health <= 0) {
       c.status = 'dead';
       c.mood = 'dead';
-      notes.push(`${name} has died.`);
+      // Said with its cause, so the story tells the death that happened (not a mystery, when it was hunger).
+      const cause = starved ? 'hunger' : before > 0 ? 'exhaustion' : '';
+      c.died = { at: clockAt(nextTick).label.split(' (')[0], cause };
+      notes.push(`${name} has died${cause ? ` of ${cause}` : ''}${asleep ? ', asleep' : ''}${c.location ? `, at ${c.location}` : ''}.`);
       continue;
     }
     if (hour === BEDTIME && !asleep) c.status = 'asleep';

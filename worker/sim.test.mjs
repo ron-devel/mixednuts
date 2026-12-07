@@ -101,19 +101,81 @@ test('names as the narrator writes them: titles, first names, plurals, but only 
   assert.equal(ok.applied[0].target ?? 'Tom', 'Tom');
 });
 
-test('people eat along the way when very hungry and carrying food; without food they stay hungry', () => {
+test('people eat along the way when very hungry and carrying food; the starving eat from the common stores', () => {
   const bible = tinyBible(['hunger']);
   const state = initialState(bible);
   state.characters.Ada.needs.hunger = 75;
-  state.characters.Tom.needs.hunger = 90;
+  state.characters.Tom.needs.hunger = 78;
   const meals = eatAlongTheWay(state, bible, []);
   assert.deepEqual(meals.map((m) => [m.character, m.key, m.amount]), [['Ada', 'bread', 1]]);
   assert.equal(state.characters.Ada.holdings.bread, 1);
   assert.equal(state.characters.Ada.needs.hunger, 45);
-  assert.equal(state.characters.Tom.needs.hunger, 90, 'Tom has nothing to eat');
+  assert.equal(state.characters.Tom.needs.hunger, 78, 'Tom carries nothing, and is not famished yet');
   state.characters.Ada.needs.hunger = 80;
   assert.deepEqual(eatAlongTheWay(state, bible, [{ type: 'use', character: 'Ada', key: 'bread', amount: 1 }]), [], 'already ate this hour');
   assert.deepEqual(eatAlongTheWay(initialState(tinyBible()), tinyBible(), []), [], 'no hunger in this world');
+
+  // Famished beside food: Tom takes the loaf in the stores and eats it, even asleep.
+  state.characters.Tom.needs.hunger = 82;
+  state.characters.Tom.status = 'asleep';
+  const saved = eatAlongTheWay(state, bible, []);
+  assert.deepEqual(saved.map((m) => [m.type, m.character, m.key, m.amount]), [['use', 'Ada', 'bread', 1], ['take', 'Tom', 'bread', 1], ['use', 'Tom', 'bread', 1]]);
+  assert.equal(state.stock.bread, 0);
+  assert.equal(state.characters.Tom.needs.hunger, 52);
+  assert.deepEqual(changesOf({ applied: saved }).map((c) => c.text).slice(1), ['Tom takes 1 × bread from the stores', 'Tom eats 1 × bread']);
+  // With the stores empty, hunger is real.
+  state.characters.Tom.needs.hunger = 100;
+  assert.deepEqual(eatAlongTheWay(state, bible, []).map((m) => m.character), []);
+  assert.equal(state.characters.Tom.needs.hunger, 100);
+});
+
+test('the books follow the story: eating without food on you draws on the stores, and "eats" needs no name', () => {
+  const bible = tinyBible(['hunger']);
+  const s = initialState(bible);
+  s.characters.Tom.needs.hunger = 60;
+  // The narrator's shorthand, as seen on staging: no resource, amount 0.
+  const first = applyEffects(s, bible, [{ type: 'use', character: 'Tom', target: '', key: '', amount: 0, text: '' }]);
+  assert.deepEqual(first.applied.map((a) => [a.type, a.character, a.key, a.amount]), [['take', 'Tom', 'bread', 1], ['use', 'Tom', 'bread', 1]]);
+  assert.equal(s.characters.Tom.needs.hunger, 30);
+  assert.equal(s.stock.bread, 0);
+  const second = applyEffects(s, bible, [{ type: 'use', character: 'Tom', key: 'bread', amount: 1 }]);
+  assert.deepEqual(second.rejected.map((r) => r.why), ['Tom has no bread, and the common stores have none']);
+  // Part from the pocket, part from the stores; and a world without hunger has no food to guess.
+  s.stock.bread = 5;
+  const ada = applyEffects(s, bible, [{ type: 'use', character: 'Ada', key: 'bread', amount: 3 }]);
+  assert.deepEqual(ada.applied.map((a) => [a.type, a.amount]), [['take', 1], ['use', 3]]);
+  assert.equal(s.stock.bread, 4);
+  assert.equal(s.characters.Ada.holdings.bread, 0);
+  const plain = tinyBible();
+  assert.deepEqual(applyEffects(initialState(plain), plain, [{ type: 'use', character: 'Tom', key: '', amount: 0 }]).rejected.map((r) => r.why), ['unknown resource']);
+});
+
+test('the narrator is told who is in danger, what people lack, and when the story stands still', () => {
+  const bible = tinyBible(['hunger']);
+  const s = initialState(bible);
+  const ask = (state, recent = []) => narratorPrompt({ bible, state, tick: 30, recent, decisions: {}, worldRoll: 10, notes: [] });
+  assert.doesNotMatch(ask(s), /## In danger|## Pacing/);
+  assert.match(ask(s), /- Tom: awake, at the kitchen, hunger 20, health 100; carries nothing \(no bread\);/);
+  s.characters.Tom.needs = { hunger: 100, health: 38 };
+  assert.match(ask(s), /## In danger\n- Tom is starving \(hunger 100\) and carries no food, is unwell \(health 38\)\.\n[^\n]*The common stores hold 1 bread\./);
+  assert.match(perceptionPrompt({ bible, state: s, name: 'Tom', tick: 30 }), /# You carry\nnothing \(no bread\)\nYou have nothing to eat on you: to eat, take some from the common stores or get it from someone\./);
+  assert.doesNotMatch(perceptionPrompt({ bible, state: s, name: 'Ada', tick: 30 }), /nothing to eat/);
+  s.characters.Tom.status = 'dead';
+  assert.match(ask(s), /- Tom: dead \(died of hunger: [^)]*\), at the kitchen/, 'a death from before causes were kept');
+  s.characters.Tom.died = { at: 'Day 2, 04:00', cause: 'exhaustion' };
+  assert.match(ask(s), /- Tom: dead since Day 2, 04:00 \(died of exhaustion: /);
+  assert.doesNotMatch(ask(s), /## In danger/);
+
+  // Recent hours: the last four word for word, the ones before in a line each.
+  const hours = Array.from({ length: 7 }, (_, i) => ({ n: 23 + i, headline: `H${23 + i}`, summary: i === 1 || i === 2 ? 'Everyone sleeps.' : `S${23 + i}.`, prose: `P${23 + i}.`, salience: i < 1 ? 9 : 2 }));
+  const prompt = ask(s, hours);
+  assert.match(prompt, /Earlier, in short:\n- Day 2, 06:00 \(morning\): S23\.\n- Day 2, 07:00 \(morning\) to Day 2, 08:00 \(morning\): Everyone sleeps\.\n- [^\n]*S26\.\n\n### Day 2, 10:00 \(morning\): H27\nP27\./, 'a night is one line');
+  assert.doesNotMatch(prompt, /P26\./);
+  assert.match(prompt, /## Pacing\nThe last 4 hours changed little/, 'the two nights are not counted');
+  hours.at(-1).salience = 6;
+  assert.doesNotMatch(ask(s, hours), /## Pacing/, 'an hour that mattered ends the count');
+  hours.at(-1).summary = 'Everyone sleeps.';
+  assert.match(ask(s, hours), /## Pacing\nThe last 3 hours/, 'nights when everyone slept are passed over');
 });
 
 test('sleep heals when not hungry; the narrator hears what the rules refused; placeholder notes are ignored', async () => {
@@ -125,19 +187,21 @@ test('sleep heals when not hungry; the narrator hears what the rules refused; pl
   state.characters.Tom.needs = { hunger: 85, health: 80 };
   passHour(state, 20);
   assert.equal(state.characters.Ada.needs.health, 82, 'rested and fed: heals');
-  assert.equal(state.characters.Tom.needs.health, 78, 'hungry: no healing, and hunger hurts');
+  assert.equal(state.characters.Tom.needs.health, 79, 'hungry: no healing, and hunger hurts');
 
   const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
   let narratorSaw = '';
   script = ({ kind, prompt }) => {
     if (kind === 'decision') return { thought: '.', intention: 'Eat.', say: '', mood: 'hungry' };
     narratorSaw = prompt;
-    return { headline: 'Supper', prose: 'Tom eats bread he does not have.', effects: [{ type: 'use', character: 'Tom', target: '', key: 'bread', amount: 1, text: '' }], witnessed: [], moment: NO_MOMENT };
+    return { headline: 'Supper', prose: 'Tom burns oil he does not have.', effects: [{ type: 'use', character: 'Tom', target: '', key: 'oil', amount: 1, text: '' }], witnessed: [], moment: NO_MOMENT };
   };
-  const first = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(2) });
-  assert.deepEqual(first.state.refused, ['use Tom bread: Tom has no bread']);
+  const dry = initialState(bible);
+  dry.stock.oil = 0;
+  const first = await runHour({ minds, bible, state: dry, tick: 1, recent: [], random: randomFrom(2) });
+  assert.deepEqual(first.state.refused, ['use Tom oil: Tom has no oil, and the common stores have none']);
   await runHour({ minds, bible, state: first.state, tick: 2, recent: [], random: randomFrom(2) });
-  assert.match(narratorSaw, /## Refused by the rules last hour[^\n]*\n- use Tom bread: Tom has no bread/);
+  assert.match(narratorSaw, /## Refused by the rules last hour[^\n]*\n- use Tom oil: Tom has no oil, and the common stores have none/);
 
   const story = storySoFar([{ day: 1, title: 'One', text: 'First paragraph.\n\nSecond.', memo: 'x' }, { day: 2, title: 'Two', text: 'T', memo: 'x' }, { day: 3, title: 'Three', text: 'T', memo: 'x' }]);
   assert.match(story, /## Day 1: One\nFirst paragraph\./, 'a placeholder note falls back to the entry');
@@ -189,11 +253,21 @@ test('the hour passes: hunger, starving, sleep at 23, waking at 6, countdowns at
   const s = initialState(tinyBible(['hunger']));
   s.characters.Tom.needs.hunger = 99;
   s.characters.Tom.needs.health = 4;
+  assert.deepEqual(passHour(s, 14), []);
+  assert.equal(s.characters.Tom.needs.health, 2, 'starving costs 2 an hour: slow enough to be seen');
+  s.characters.Tom.status = 'asleep';
+  s.characters.Ada.needs.hunger = 20;
   const notes = passHour(s, 16); // tick 16 is 23:00
   assert.equal(s.characters.Ada.needs.hunger, 24);
   assert.equal(s.characters.Ada.status, 'asleep');
   assert.equal(s.characters.Tom.status, 'dead');
-  assert.deepEqual(notes, ['Tom has died.']);
+  assert.deepEqual(notes, ['Tom has died of hunger, asleep, at the kitchen.'], 'the death says its cause');
+  assert.deepEqual(s.characters.Tom.died, { at: 'Day 1, 23:00', cause: 'hunger' });
+  assert.equal(salienceOf({ notes }), 10);
+  const hurt = initialState(tinyBible(['hunger']));
+  hurt.characters.Ada.needs.health = 0; // an injury the narrator wrote
+  hurt.characters.Ada.status = 'asleep';
+  assert.deepEqual(passHour(hurt, 3), ['Ada has died, asleep, at the lamp room.'], 'no cause the rules know of; and no healing from nothing');
   const midnight = passHour(s, 17);
   assert.equal(s.countdowns[0].days, 0);
   assert.match(midnight[0], /The relief boat: the day has come/);

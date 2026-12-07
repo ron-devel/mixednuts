@@ -48,10 +48,13 @@ Intentions are private, outcomes are shared, so secrets, lies and misunderstandi
 
 ## Pressure: needs, resources, drives and goals
 
-- **Routine is automatic:** someone awake and very hungry who carries food eats one along the way (whatever else they do that hour); hunger is drama only for those without food.
+- **Routine is automatic:** someone awake and very hungry (hunger 70) who carries food eats one along the way, whatever else they do that hour.
+- **Nobody starves beside food (v35):** from hunger 80, where it starts to cost health, a person eats one without being told, from the common stores if they carry none, asleep or not. And when the narrator writes that someone eats, the books follow: what they don't carry is taken from the common stores, and "eats" with no resource named means the food where the world has one kind. Real hunger begins when the stores are empty. Before this, a character on the liner starved to death in her sleep with 168 rations in the stores, while the story said she ate.
+- **Starving is slow:** hunger from 80 costs 1 health an hour, at 100 it costs 2 (about two days from full health), so there is time to see it and help. A death is noted with its cause ("has died of hunger, asleep, at …") and kept, so the story tells the death that happened.
+- **The narrator is told who is in danger:** anyone famished, exhausted or at half health or less is listed outright with what they lack, and both the narrator and the characters see "no Ration Bricks" rather than a zero left out.
 - **Healing:** sleep gives back 2 health an hour unless very hungry or exhausted.
 - **The narrator learns from the rules:** it is told what the rules refused last hour.
-- **No loops:** each character sees their last four tries; they're told to change tack when something isn't working, and the narrator to bring a standoff to a head.
+- **No loops:** each character sees their last four tries; they're told to change tack when something isn't working, and the narrator to bring a standoff to a head. **Pacing (v35):** every hour has a score for how much it changed (the timeline's salience); after three told hours in a row under 4, the narrator's prompt gains a "Pacing" section telling it to settle something this hour and leave marks in the effects. On the liner this would have fired 9 times in 116 told hours.
 
 A model left alone tends to be polite: conflicts soften, everyone gets along, things drift. Pressure written into the world keeps it moving, and gives the viewer something to show.
 
@@ -92,10 +95,11 @@ The prompt is rebuilt every tick from layers. It never contains the full history
 | 1. World bible | Rules, seed, setting, tone | Never (cached) |
 | 2. Characters | Who they are, their goals, their life so far | Once a world day (cached) |
 | 3. Story so far | The chronicle: last 2 days in full, earlier days by the narrator's notes | Once a world day (cached) |
-| 4. Recent events | Last ~10 ticks in full | Every tick |
+| 4. Recent events | Last 3 hours in full, the 17 before in a line each | Every tick |
 | 5. Now | Current state and any interventions | Every tick |
 
 - **Built: the narrator's memory is the chronicle.** At the end of each world day the narrator writes the public entry and, for itself, a short memo (who knows which secret now, debts, alliances, open threads; admins see it under the entry). Every hour it rereads the story so far: the last 2 days in full, earlier days by title and memo (the oldest drop out after 60 days). Later, when days pile up: **chapters** and **ages** that fold many days into one.
+- **Built: recent hours in two depths (v35).** The narrator rereads the last 3 hours word for word and the 17 before them as their one-line summaries (a night when everyone slept is one line). Before, it reread 10 hours in full: about two thirds of what it read each hour, and still too short to see the morning by evening, so promises made at breakfast were forgotten by supper.
 - **Built: each character's life so far.** At the end of each world day every character (Haiku) rewrites a short first-person "life so far" from their old one and that day's memories, their own only; then only their last 6 memories are kept word for word (up to 40 during a day). So they hold grudges and remember favours for good, at a few calls a day.
 - We manage memory ourselves rather than using the API's automatic compaction: the prompt stays stable for caching, the summaries become part of the site, and costs stay flat.
 

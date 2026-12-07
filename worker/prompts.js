@@ -1,11 +1,17 @@
 // What Claude is told. Systems are lists of parts, most lasting first (the world, then who you are or the story
 // so far), so the API can keep them in its prompt cache; what changes each hour (the clock, who is where, needs,
 // memories, intentions) is the prompt after them.
-import { ASPECTS, EFFECT_TYPES, clockAt, companions, needWord } from './rules.js';
+import { ASPECTS, EFFECT_TYPES, FAMISHED, clockAt, companions, foodsOf, needWord } from './rules.js';
 import { geographyText, nearbyText } from './geography.js';
 
-/** The ticks the narrator sees in full; days before are in the story so far (the chronicle). */
-export const RECENT_TICKS = 10;
+/** The hours before this one that the narrator sees; days before are in the story so far (the chronicle). */
+export const RECENT_TICKS = 20;
+/** Of those, the latest hours the narrator rereads word for word; the ones before as their one-line summary. */
+export const FULL_HOURS = 3;
+/** An hour that changed less than this (timeline.js, salienceOf) moved the story little. */
+export const QUIET_SALIENCE = 4;
+/** After this many such hours in a row, the narrator is told to bring something to a head. */
+export const QUIET_HOURS = 3;
 /** Chronicle days the narrator rereads in full; earlier days by their title and the narrator's notes. */
 export const FULL_DAYS = 2;
 /** Earlier days kept in the story so far (the very oldest go). */
@@ -119,6 +125,12 @@ function holdingsText(holdings) {
   return items.length ? items.map(([r, n]) => `${n} ${r}`).join(', ') : 'nothing';
 }
 
+/** What someone carries, saying outright which food they have none of (a zero left out is easily missed). */
+function carriesText(holdings, foods = []) {
+  const none = foods.filter((f) => !(holdings[f] > 0));
+  return `${holdingsText(holdings)}${none.length ? ` (no ${none.join(', no ')})` : ''}`;
+}
+
 function feelingsText(feelings) {
   const lines = Object.entries(feelings)
     .map(([other, f]) => {
@@ -138,10 +150,15 @@ export function perceptionPrompt({ bible, state, name, tick, whisper = '' }) {
     ? here.map((o) => `${o.name}${o.status === 'asleep' ? ' (asleep)' : ` (looks ${o.mood})`}`).join(', ')
     : 'nobody else';
   const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left. ${cd.description}`).join('\n');
+  const foods = bible ? foodsOf(state, bible) : [];
+  const hungryWithout =
+    foods.length && c.needs.hunger >= 45 && !foods.some((f) => c.holdings[f] > 0)
+      ? `\nYou have nothing to eat on you: to eat, take some from the common stores${foods.some((f) => state.stock[f] > 0) ? '' : ' (they are empty)'} or get it from someone.`
+      : '';
   return [
     `# Now\nIt is ${clock.label}. You are at ${c.location}. Here with you: ${people}.${bible ? ` ${nearbyText(bible, state, name)}`.trimEnd() : ''}`,
     state.needs.length ? `# Your body\n${state.needs.map((n) => `${n}: ${needWord(n, c.needs[n])} (${c.needs[n]}/100)`).join(', ')}` : '',
-    `# You carry\n${holdingsText(c.holdings)}`,
+    `# You carry\n${carriesText(c.holdings, foods)}${hungryWithout}`,
     `# What everyone knows is left in common stores\n${holdingsText(state.stock)}`,
     countdowns ? `# Deadlines\n${countdowns}` : '',
     `# What drives you (0 to 10)\n${Object.entries(c.drives).map(([d, v]) => `${d} ${v}`).join(', ')}`,
@@ -165,6 +182,7 @@ Each hour, every character who is awake has privately decided what they try to d
 Your jobs:
 - Referee: decide what actually happens this hour, fairly. Intentions can succeed, fail, collide or backfire. Each attempt comes with a d20 dice roll that is real and binding: 1–5 goes badly, 6–14 partly or as expected, 15–20 well. Nobody gets what they want just by wanting it.
 - The world itself: weather, animals, crowds and minor people are yours to play.
+- Bodies are real: someone who is starving or failing shows it and feels it, and the people near them can see it. Don't write a meal that isn't in the effects. When someone dies, the world tells you of what; tell that death, not another.
 - Director: watch the pacing. After quiet stretches a small complication is welcome; when a lot is happening, let it play out. Respect the world's rules: needs, belongings and stores are real and limited.
 - Keep the story moving. Don't let a standoff repeat unchanged: when someone presses the same thing for a few hours, bring it to a head (they get it, they are refused for good and it costs something, someone else steps in, or something interrupts). People get hungry, tired and bored, and go elsewhere. Small moments move feelings by 1; a betrayal, a rescue, a confession or a humiliation by 2 or 3.
 - Distance is real where the world says "How far things are". Next door, people come and go within the hour, and a raised voice is overheard. A long walk takes a good part of the hour: whoever makes one arrives late, does little else this hour, and can't also be back. A way through another place is seen by whoever is awake there. Only the people in a place witness what happens in it: far away, nobody knows until someone tells them, so give "witnessed" lines only to those who were there, or next door for what was loud. Let people use this: to be alone, to hide something, to avoid someone, to arrive too late.
@@ -179,7 +197,7 @@ Write:
   - move: character goes to target (a place).
   - give: character gives amount of key (a resource) to target (a character). A theft is a give from the victim to the thief.
   - take: character takes amount of key from the common stores.
-  - use: character uses up amount of key they carry (eating, burning, taking medicine). Someone who carries none must get it first in the same hour (take from the common stores, or be given it), or the rules refuse.
+  - use: character uses up amount of key (eating, burning, taking medicine): always name the resource in key and give an amount of at least 1. It comes from what they carry; what they lack is taken from the common stores. If they carry none and the stores are empty, the rules refuse, and they did not eat: don't write that they did.
   - world: the common stores of key change by amount (a catch of fish +6, a storm spoils food -4); text says why.
   - countdown: the countdown named key gains amount days (a delay +2, a deadline brought forward -1); text says why.
   - need: character's key (one of the needs this world tracks, if any) changes by amount (an injury: health -15); text says why.
@@ -219,17 +237,20 @@ export function storySoFar(chronicle) {
 }
 
 /** The changing part of the narrator's prompt: the state of the world, what happened recently, and this hour's intentions. */
-export function narratorPrompt({ state, tick, recent, decisions, worldRoll, notes, momentsLeft = 0, events = [] }) {
+export function narratorPrompt({ bible, state, tick, recent, decisions, worldRoll, notes, momentsLeft = 0, events = [] }) {
   const clock = clockAt(tick);
+  const foods = bible ? foodsOf(state, bible) : [];
   const people = Object.entries(state.characters)
     .map(([name, c]) => {
+      if (c.status === 'dead') {
+        // Deaths from before causes were kept: someone who died at hunger 100 starved.
+        const cause = c.died?.cause || (c.needs.hunger >= 100 ? 'hunger' : '');
+        return `- ${name}: dead${c.died?.at ? ` since ${c.died.at}` : ''}${cause ? ` (died of ${cause}: the body shows it to anyone who looks)` : ''}, at ${c.location}`;
+      }
       const needs = state.needs.map((n) => `, ${n} ${c.needs[n]}`).join('');
-      return `- ${name}: ${c.status}, at ${c.location}${needs}; carries ${holdingsText(c.holdings)}; mood ${c.mood}; today: ${c.goals.today || '—'}`;
+      return `- ${name}: ${c.status}, at ${c.location}${needs}; carries ${carriesText(c.holdings, foods)}; mood ${c.mood}; today: ${c.goals.today || '—'}`;
     })
     .join('\n');
-  const story = recent.length
-    ? recent.map((t) => `### ${clockAt(t.n).label}: ${t.headline}\n${t.prose}`).join('\n\n')
-    : 'Nothing has happened yet: this is the first hour of the world.';
   const minds = Object.entries(decisions).length
     ? Object.entries(decisions)
         .map(([name, d]) => `- ${name} (dice ${d.roll}/20) tries: ${d.intention}${d.say ? ` Says: "${d.say}"` : ''} Thinks: ${d.thought}`)
@@ -237,20 +258,74 @@ export function narratorPrompt({ state, tick, recent, decisions, worldRoll, note
     : '- Nobody is awake to try anything.';
   const countdowns = state.countdowns.map((cd) => `- ${cd.name}: ${cd.days} days left`).join('\n');
   return [
-    `## What happened recently\n${story}`,
+    `## What happened recently\n${recentText(recent)}`,
     `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${countdowns}`,
     `## People\n${people}`,
+    dangerText(state, foods),
     notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
-    state.refused?.length ? `## Refused by the rules last hour (don't repeat these: names as written, and only what people carry)\n${state.refused.map((r) => `- ${r}`).join('\n')}` : '',
+    state.refused?.length ? `## Refused by the rules last hour (don't repeat these: names as written, and only what people or the stores have)\n${state.refused.map((r) => `- ${r}`).join('\n')}` : '',
     events.length ? `## Sent by the gods this hour (make these happen)\n${events.map((e) => `- ${e}`).join('\n')}` : '',
     `## What each awake character tries this hour\n${minds}`,
     `## Dice for the world itself this hour: ${worldRoll}/20`,
     `## Pictures left today: ${momentsLeft}`,
+    pacingText(recent),
     `Decide and write what happens in this hour. Effect types: ${EFFECT_TYPES.join(', ')}.`,
   ]
     .filter(Boolean)
     .join('\n\n');
 }
+
+/**
+ * The hours before this one, oldest first: the last FULL_HOURS as they were written, the ones before as their
+ * one-line summary (so the narrator still sees this morning in the evening, for a fraction of the words).
+ */
+function recentText(recent) {
+  if (!recent.length) return 'Nothing has happened yet: this is the first hour of the world.';
+  const early = recent.slice(0, -FULL_HOURS);
+  const late = recent.slice(-FULL_HOURS);
+  const lines = [];
+  for (let i = 0; i < early.length; i++) {
+    // A night when everyone slept is one line, however many hours it lasted.
+    let last = i;
+    if (isNight(early[i])) while (last + 1 < early.length && isNight(early[last + 1])) last++;
+    const when = last > i ? `${clockAt(early[i].n).label} to ${clockAt(early[last].n).label}` : clockAt(early[i].n).label;
+    lines.push(`- ${when}: ${String(early[i].summary ?? '').trim() || early[i].headline}`);
+    i = last;
+  }
+  const full = late.map((t) => `### ${clockAt(t.n).label}: ${t.headline}\n${t.prose}`);
+  return [lines.length ? `Earlier, in short:\n${lines.join('\n')}` : '', full.join('\n\n')].filter(Boolean).join('\n\n');
+}
+
+/** Who is starving or failing, said outright: numbers in a list of people are easily read past. */
+function dangerText(state, foods) {
+  if (!state.needs.includes('health')) return '';
+  const lines = [];
+  for (const [name, c] of Object.entries(state.characters)) {
+    if (c.status === 'dead') continue;
+    const n = c.needs;
+    const what = [];
+    if (n.hunger >= FAMISHED) what.push(`is ${needWord('hunger', n.hunger)} (hunger ${n.hunger})${foods.length && !foods.some((f) => c.holdings[f] > 0) ? ' and carries no food' : ''}`);
+    if (n.energy <= 10) what.push(`is exhausted (energy ${n.energy})`);
+    if (n.health <= 50) what.push(`is ${needWord('health', n.health)} (health ${n.health})`);
+    if (what.length) lines.push(`- ${name} ${what.join(', ')}.`);
+  }
+  if (!lines.length) return '';
+  const stores = foods.length ? ` The common stores hold ${foods.map((f) => `${state.stock[f] ?? 0} ${f}`).join(', ')}.` : '';
+  return `## In danger\n${lines.join('\n')}\nThis shows, and it matters more to them than talk: let it be seen and felt this hour, and let them or someone near them do something about it.${stores}`;
+}
+
+/** After hours that changed little, the narrator is told to settle something. Nights when everyone slept don't count. */
+function pacingText(recent) {
+  let quiet = 0;
+  for (const t of [...recent].reverse()) {
+    if (isNight(t)) continue;
+    if (!(Number(t.salience ?? Infinity) < QUIET_SALIENCE)) break;
+    quiet++;
+  }
+  if (quiet < QUIET_HOURS) return '';
+  return `## Pacing\nThe last ${quiet} hours changed little: the story is standing still. This hour, settle something: a meeting that was promised is held, a question that hangs is answered, someone who keeps being put off is heard or sent away for good, a secret comes out, or the world interrupts. Whatever it is, it must leave marks in the effects (feelings by 2 or 3, a goal, a belonging, a place).`;
+}
+const isNight = (t) => /^Everyone sleeps\.?$/.test(String(t.summary ?? '').trim());
 
 // A map for a world whose bible has none (worlds older than maps, or a map that couldn't be read).
 

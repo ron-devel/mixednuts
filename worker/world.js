@@ -223,8 +223,9 @@ export class World extends DurableObject {
   lastTick() {
     return this.sql.exec('SELECT COALESCE(MAX(n), 0) AS n FROM ticks').one().n;
   }
+  /** The last hours, oldest first, with what the narrator rereads of them. */
   recentTicks(limit) {
-    return this.sql.exec('SELECT * FROM ticks ORDER BY n DESC LIMIT ?', limit).toArray().reverse();
+    return this.sql.exec('SELECT n, clock, headline, summary, prose, salience FROM ticks ORDER BY n DESC LIMIT ?', limit).toArray().reverse();
   }
   budgetUsd() {
     const b = Number(this.env.DAILY_BUDGET_USD);
