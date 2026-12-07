@@ -1,11 +1,16 @@
 // The world as a little diorama in three.js: each place a platform on a ring with its picture standing behind
-// it, everyone a pawn with their portrait for a head, walking (hopping) to the next place when they move, lying
-// down asleep; the light follows the world's hour, lamps at night. Drag to turn, scroll or pinch to zoom.
+// it, everyone a small jointed figure (figure.js) with their portrait for a head: walking to the next place when
+// they move, gesturing when they speak, standing as their mood has them, lying down asleep. The light follows the
+// world's hour, lamps at night. Drag to turn, scroll or pinch to zoom.
 // Loaded only when someone opens the 3D view.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { bearingOf, buildFigure, pose, tint } from './figure.js';
 
-const MOVE_MS = 1800;
+/** A walk takes longer the further it goes, but never so long that playing the timeline outruns it. */
+const walkMs = (distance) => clamp(700 + distance * 110, 900, 3200);
+const STRIDE = 0.62; // ground covered per step
+const GROUND = 0.5; // a platform's top
 const PLATFORM = 3.2; // a place's radius
 const pictureUrl = (id) => `/api/world/pictures/${id}`;
 const hash = (text) => [...text].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
@@ -133,7 +138,7 @@ export function createScene(container, { onPick, onPlace } = {}) {
   const pawnsGroup = new THREE.Group();
   scene.add(placesGroup, pawnsGroup);
   const places = new Map(); // name -> { group, centre, lamp }
-  const pawns = new Map(); // name -> { group, body, head, label, from, to, start, lying }
+  const pawns = new Map(); // name -> { group, figure, head, label, zz, from, to, start, ms, state }
   let placesKey = '';
   let light = { day: 1, target: 1 };
 
@@ -198,19 +203,19 @@ export function createScene(container, { onPick, onPlace } = {}) {
   function pawnFor(name, view) {
     const ring = `hsl(${hash(name) % 360} 45% 45%)`;
     const group = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.42, 0.8, 6, 16), new THREE.MeshStandardMaterial({ color: ring, roughness: 0.6 }));
-    body.position.y = 0.7;
-    body.castShadow = true;
-    body.userData.name = name;
+    const figure = buildFigure(name, view.bible.characters.find((c) => c.name === name)?.looks ?? '');
+    figure.hit.userData.name = name;
     const head = new THREE.Sprite(new THREE.SpriteMaterial({ map: faceTexture(name, view.pictures?.portrait?.[name], ring), transparent: true, alphaTest: 0.05 }));
-    head.scale.set(1.7, 1.7, 1);
-    head.position.y = 2.05;
+    // The same face size for everyone, so a child is told by the body.
+    head.scale.setScalar(1.05 / figure.size);
     head.userData.name = name;
+    figure.head.add(head);
     const label = labelSprite(name.split(/\s+/)[0], 0.55);
-    label.position.y = 3.2;
-    group.add(body, head, label);
+    const zz = labelSprite('z z', 0.42, { colour: '#e8ecf5', background: 'rgba(30,40,70,0.55)' });
+    zz.visible = false;
+    group.add(figure.root, label, zz);
     pawnsGroup.add(group);
-    return { name, group, body, head, label, picture: view.pictures?.portrait?.[name] ?? null, from: null, to: null, start: 0, lying: 0, lie: 0 };
+    return { name, group, figure, head, label, zz, picture: view.pictures?.portrait?.[name] ?? null, from: null, to: null, start: 0, ms: 1, facing: 0, state: {} };
   }
 
   /** Where each person stands: in a circle on their place's platform. */
@@ -233,8 +238,11 @@ export function createScene(container, { onPick, onPlace } = {}) {
     return result;
   }
 
-  /** Shows `view` (now, or an hour from the timeline). `hour`: the world's hour, for the light. */
-  function update(view, { hour = 12, glide = true } = {}) {
+  /**
+   * Shows `view` (now, or an hour from the timeline). `hour`: the world's hour, for the light. `speaking`: the
+   * names of those who said something in the hour shown.
+   */
+  function update(view, { hour = 12, glide = true, speaking = [] } = {}) {
     const key = JSON.stringify([view.bible.places.map((p) => p.name), view.pictures?.place ?? {}]);
     if (key !== placesKey) {
       buildPlaces(view);
@@ -267,9 +275,22 @@ export function createScene(container, { onPick, onPlace } = {}) {
         pawn.from = glide ? pawn.group.position.clone() : target.clone();
         pawn.to = target.clone();
         pawn.start = now;
+        pawn.ms = walkMs(pawn.from.distanceTo(pawn.to));
       }
-      pawn.lie = c.status === 'awake' ? 0 : 1;
-      pawn.body.material.color.set(c.status === 'dead' ? '#777' : `hsl(${hash(name) % 360} 45% 45%)`);
+      // Standing with others, they face the middle of the group; alone, the middle of the world.
+      const place = places.get(c.location);
+      const company = Object.values(view.state.characters).filter((o) => o.location === c.location).length > 1;
+      const towards = company && place ? place.centre : new THREE.Vector3();
+      pawn.facing = Math.atan2(towards.x - target.x, towards.z - target.z);
+      pawn.state = {
+        asleep: c.status === 'asleep',
+        dead: c.status === 'dead',
+        talking: c.status === 'awake' && speaking.includes(name),
+        bearing: bearingOf(c.mood),
+        hungry: (c.needs?.hunger ?? 0) >= 70,
+        hurt: (c.needs?.health ?? 100) <= 50,
+      };
+      tint(pawn.figure, c.status === 'dead');
       pawn.head.material.opacity = c.status === 'awake' ? 1 : 0.55;
       pawn.mood = c.mood;
     }
@@ -279,6 +300,7 @@ export function createScene(container, { onPick, onPlace } = {}) {
   }
 
   const sky = { day: new THREE.Color('#a9c9e8'), night: new THREE.Color('#0d1426') };
+  let lastFrame = 0;
   function frame(time) {
     // Light drifts towards the hour's.
     light.day += (light.target - light.day) * 0.04;
@@ -297,20 +319,29 @@ export function createScene(container, { onPick, onPlace } = {}) {
       place.board.material.opacity += ((behind ? 0.12 : 1) - place.board.material.opacity) * 0.15;
     }
 
+    const dt = Math.min(0.1, (time - (lastFrame || time)) / 1000);
+    lastFrame = time;
     for (const pawn of pawns.values()) {
-      const t = pawn.start ? clamp((time - pawn.start) / MOVE_MS, 0, 1) : 1;
+      const t = pawn.start ? clamp((time - pawn.start) / pawn.ms, 0, 1) : 1;
       const e = ease(t);
+      const distance = pawn.from.distanceTo(pawn.to);
       pawn.group.position.lerpVectors(pawn.from, pawn.to, e);
-      // A hop when going somewhere else, a small sway otherwise.
-      const far = pawn.from.distanceTo(pawn.to) > PLATFORM;
-      pawn.group.position.y = 0.5 + (far ? Math.sin(Math.PI * t) * 1.6 : 0);
-      pawn.lying += (pawn.lie - pawn.lying) * 0.08;
-      pawn.body.rotation.z = (Math.PI / 2) * pawn.lying;
-      pawn.body.position.y = 0.7 - 0.35 * pawn.lying;
-      pawn.head.position.y = 2.05 - 1.3 * pawn.lying;
-      pawn.head.position.x = 1 * pawn.lying;
-      pawn.label.position.y = 3.2 - 1.8 * pawn.lying;
-      if (!far && !pawn.lie) pawn.body.rotation.y = Math.sin(time / 900 + (hash(pawn.name) % 7)) * 0.2;
+      // Between two places they step down to the ground and up again.
+      const far = distance > PLATFORM;
+      const offPlatform = far ? clamp(Math.min(e, 1 - e) * distance - 0.4, 0, 1) : 0;
+      pawn.group.position.y = GROUND * (1 - offPlatform);
+      const walking = t < 1 && distance > 0.05 && !pawn.state.asleep && !pawn.state.dead;
+      const facing = walking ? Math.atan2(pawn.to.x - pawn.from.x, pawn.to.z - pawn.from.z) : pawn.facing;
+      pose(pawn.figure, { ...pawn.state, walking, stride: ((e * distance) / STRIDE) * Math.PI }, time / 1000, dt, facing);
+      const lying = pawn.figure.lying;
+      pawn.label.position.y = (3.6 - 2.3 * lying) * pawn.figure.size;
+      // Asleep: a "z z" drifting up, over and over.
+      pawn.zz.visible = pawn.state.asleep && lying > 0.6;
+      if (pawn.zz.visible) {
+        const rise = (time / 2600 + pawn.figure.seed) % 1;
+        pawn.zz.position.set(0.6, 1.7 + rise * 0.9, 0);
+        pawn.zz.material.opacity = Math.sin(rise * Math.PI);
+      }
     }
     if (fly) {
       const t = clamp((time - fly.start) / 900, 0, 1);
@@ -338,7 +369,7 @@ export function createScene(container, { onPick, onPlace } = {}) {
     const box = renderer.domElement.getBoundingClientRect();
     pointer.set(((event.clientX - box.left) / box.width) * 2 - 1, -((event.clientY - box.top) / box.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
-    const targets = [...pawns.values()].flatMap((p) => [p.body, p.head]);
+    const targets = [...pawns.values()].flatMap((p) => [p.figure.hit, p.head]);
     const person = raycaster.intersectObjects(targets, false)[0]?.object.userData.name ?? null;
     if (person) return { person };
     const spots = [...places.values()].flatMap((p) => p.group.children.filter((o) => o.userData.place));

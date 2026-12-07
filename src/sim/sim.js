@@ -301,7 +301,8 @@ function renderScene() {
     for (const b of document.querySelectorAll('[data-feelings]')) b.setAttribute('aria-pressed', String(b.dataset.feelings === feelingsMode));
   }
   // The snapshot is the world after that hour: the light of the hour after.
-  scene3d?.update(view, { hour: (hourOf(clock) + 1) % 24 });
+  const row = shownRow();
+  scene3d?.update(view, { hour: (hourOf(clock) + 1) % 24, speaking: Object.keys(row?.voices ?? {}).filter((n) => row.voices[n].say) });
   drawBubbles();
 }
 
