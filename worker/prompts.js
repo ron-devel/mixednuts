@@ -63,6 +63,8 @@ export const characterSystem = (bible, name, life = '') => {
 
 Stay in character. You only know what you have seen, heard or been told; others' secrets are hidden from you. You may lie, scheme, hesitate, fall in love, hold grudges, help, or change your mind, as your person would. What you try may fail: the world decides the outcome.
 
+Life goes on. If you have pushed the same thing for a few hours and it isn't working, do something different: another way, another person, another place, or let it rest and see to something else (food, sleep, work, someone you have neglected). Nobody asks the same question every hour of the day.
+
 When asked what you try this hour, answer with:
 - thought: your private thoughts this hour, in the first person (one to three sentences).
 - intention: what you try to do this hour, concretely (one sentence). Going somewhere, taking, giving, eating, talking, sleeping and doing nothing are all fine.
@@ -122,6 +124,7 @@ export function perceptionPrompt({ state, name, tick, whisper = '' }) {
     `# What drives you (0 to 10)\n${Object.entries(c.drives).map(([d, v]) => `${d} ${v}`).join(', ')}`,
     `# How you feel about others (-10 to 10)\n${feelingsText(c.feelings)}`,
     `# Your goals\nLong-term: ${c.goals.long}\nToday: ${c.goals.today || 'not decided yet'}`,
+    c.tries?.length ? `# What you tried in the last hours\n${c.tries.map((t) => `- ${t}`).join('\n')}` : '',
     `# What you remember lately (most recent last)\n${c.memories.length ? c.memories.map((m) => `- ${m}`).join('\n') : '- Nothing new yet.'}`,
     whisper ? `# A thought that comes to you this hour, from nowhere you can name\n${whisper}` : '',
     'What do you try to do this hour?',
@@ -140,6 +143,7 @@ Your jobs:
 - Referee: decide what actually happens this hour, fairly. Intentions can succeed, fail, collide or backfire. Each attempt comes with a d20 dice roll that is real and binding: 1–5 goes badly, 6–14 partly or as expected, 15–20 well. Nobody gets what they want just by wanting it.
 - The world itself: weather, animals, crowds and minor people are yours to play.
 - Director: watch the pacing. After quiet stretches a small complication is welcome; when a lot is happening, let it play out. Respect the world's rules: needs, belongings and stores are real and limited.
+- Keep the story moving. Don't let a standoff repeat unchanged: when someone presses the same thing for a few hours, bring it to a head (they get it, they are refused for good and it costs something, someone else steps in, or something interrupts). People get hungry, tired and bored, and go elsewhere. Small moments move feelings by 1; a betrayal, a rescue, a confession or a humiliation by 2 or 3.
 
 Write:
 - headline: a few words.

@@ -45,8 +45,34 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const same = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
 
-/** Finds a name in a list case-insensitively and gives it as written there, or ''. */
-const match = (list, name) => list.find((x) => same(x, name)) ?? '';
+/** The words of a name that tell it apart: lower case, no titles or articles, plurals made singular. */
+const FILLER = new Set(['the', 'a', 'an', 'of', 'dr', 'mr', 'mrs', 'ms', 'miss', 'mx', 'sir', 'dame', 'prof', 'professor', 'captain', 'capt']);
+const wordsOf = (name) =>
+  String(name ?? '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s'-]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !FILLER.has(w))
+    .map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+
+/**
+ * Finds a name in a list and gives it as written there, or ''. Exact (any case) first; then leniently, as the
+ * narrator writes them: "Mbali Okonkwo" or "Mbali" for "Dr. Mbali Okonkwo", "brick" for "Ration Bricks",
+ * "the bridge" for "The Bridge". Lenient only when exactly one name fits.
+ */
+export function match(list, name) {
+  const exact = list.find((x) => same(x, name));
+  if (exact) return exact;
+  const want = wordsOf(name);
+  if (!want.length) return '';
+  const fits = list.filter((x) => {
+    const have = wordsOf(x);
+    return want.every((w) => have.includes(w));
+  });
+  if (fits.length === 1) return fits[0];
+  const whole = fits.filter((x) => wordsOf(x).length === want.length);
+  return whole.length === 1 ? whole[0] : '';
+}
 
 /** The world's starting state from its bible. */
 export function initialState(bible) {
@@ -175,7 +201,7 @@ export function applyEffects(state, bible, effects) {
         applied.push({ type, character: who, key: r, amount: n });
       }
     } else if (type === 'use') {
-      const r = bible.resources.find((x) => same(x.name, effect.key));
+      const r = bible.resources.find((x) => x.name === match(resources, effect.key));
       const n = Math.min(Math.max(0, amount), c.holdings[r?.name] ?? 0);
       if (!r) reject(effect, 'unknown resource');
       else if (n <= 0) reject(effect, `${who} has no ${r.name}`);
@@ -197,7 +223,7 @@ export function applyEffects(state, bible, effects) {
         applied.push({ type, key: r, amount: state.stock[r] - before, text: effect.text ?? '' });
       }
     } else if (type === 'countdown') {
-      const cd = state.countdowns.find((x) => same(x.name, effect.key));
+      const cd = state.countdowns.find((x) => x.name === match(state.countdowns.map((y) => y.name), effect.key));
       if (!cd) reject(effect, 'unknown countdown');
       else {
         const before = cd.days;
@@ -249,6 +275,23 @@ export function applyEffects(state, bible, effects) {
 }
 
 /** Adds what each character witnessed to their memories, keeping the most recent ones. */
+/**
+ * People eat along the way: anyone awake and very hungry who carries food, and didn't eat this hour, eats one
+ * (the way people do, whatever else they're doing). Those without food stay hungry: that's the drama.
+ */
+export function eatAlongTheWay(state, bible, appliedThisHour = []) {
+  if (!state.needs.includes('hunger')) return [];
+  const foods = bible.resources.filter((r) => match(['hunger'], r.relieves) && num(r.perUnit) > 0).map((r) => r.name);
+  const ate = new Set(appliedThisHour.filter((a) => a.type === 'use' && foods.includes(a.key)).map((a) => a.character));
+  const meals = [];
+  for (const [name, c] of Object.entries(state.characters)) {
+    if (c.status !== 'awake' || ate.has(name) || c.needs.hunger < 70) continue;
+    const food = foods.find((f) => (c.holdings[f] ?? 0) > 0);
+    if (food) meals.push({ type: 'use', character: name, key: food, amount: 1, text: 'eats along the way' });
+  }
+  return applyEffects(state, bible, meals).applied.map((a) => ({ ...a, text: 'eats along the way' }));
+}
+
 export function remember(state, witnessed, clockLabel) {
   for (const w of witnessed ?? []) {
     const who = match(Object.keys(state.characters), w.character);

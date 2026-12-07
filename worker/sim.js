@@ -1,6 +1,6 @@
 // One hour of a world, as plain code: who acts, their dice, their minds, the narrator, the rules. No storage and
 // no clock here; the Durable Object (world.js) loads the state, calls `runHour` and keeps what it returns.
-import { actors, applyEffects, clockAt, passHour, remember } from './rules.js';
+import { actors, applyEffects, clockAt, eatAlongTheWay, passHour, remember } from './rules.js';
 
 /** How many minds think at once: the free plan allows 6 open connections per invocation. */
 export const PARALLEL_MINDS = 5;
@@ -11,6 +11,9 @@ export const MOMENTS_PER_DAY = 4;
  * Runs hour `tick`. Never changes `state`: gives the next state instead, or `error` (and no state) if the
  * narrator couldn't tell the hour, so a failed hour can simply be tried again. `records` are every call made.
  */
+/** How many of their own recent tries a character sees. */
+export const TRIES_KEPT = 4;
+
 export async function runHour({ minds, bible, state, tick, recent, random, momentsLeft = 0, story = '', events = [], whispers = {} }) {
   const next = structuredClone(state);
   const records = [];
@@ -49,8 +52,11 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
     const c = next.characters[name];
     c.mood = String(d.mood || c.mood).slice(0, 40);
     c.mind = { tick, thought: d.thought, intention: d.intention, say: d.say };
+    // The last few things they tried, so they can see when they're going round in circles.
+    c.tries = [...(c.tries ?? []), `${clockAt(tick).label}: ${d.intention}`].slice(-TRIES_KEPT);
   }
   const { applied, rejected } = applyEffects(next, bible, told.effects);
+  applied.push(...eatAlongTheWay(next, bible, applied));
   const moment = momentOf(told.moment, momentsLeft, next);
   remember(next, told.witnessed, clockAt(tick).label);
   // A whisper reached whoever decided this hour; they keep it as their own thought.

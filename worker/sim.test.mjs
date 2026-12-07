@@ -7,7 +7,7 @@ import { BIBLE_MODEL, CHARACTER_MODEL, NARRATOR_MODEL, claudeMinds } from './cla
 import { placeholderBible, placeholderMinds } from './placeholder.js';
 import { FULL_DAYS, bibleText, characterSystem, narratorPrompt, narratorSystem, perceptionPrompt, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
-import { applyEffects, initialState, passHour, trackedNeeds } from './rules.js';
+import { applyEffects, eatAlongTheWay, initialState, match, passHour, trackedNeeds } from './rules.js';
 import { runHour } from './sim.js';
 import { salienceOf, voicesOf } from './timeline.js';
 
@@ -78,6 +78,42 @@ test('effects follow the rules: nobody gives what they lack, and one hour moves 
   assert.equal(s.stock.oil, 0, 'stores never go below zero');
   assert.equal(s.countdowns[0].days, 4);
   assert.equal(applied.length, 5);
+});
+
+test('names as the narrator writes them: titles, first names, plurals, but only when one name fits', () => {
+  const people = ['Dr. Mbali Okonkwo', 'Pip Sato', 'Ruth Abernathy', 'Rufus Sato'];
+  assert.equal(match(people, 'Mbali Okonkwo'), 'Dr. Mbali Okonkwo');
+  assert.equal(match(people, 'mbali'), 'Dr. Mbali Okonkwo');
+  assert.equal(match(people, 'Dr Okonkwo'), 'Dr. Mbali Okonkwo');
+  assert.equal(match(people, 'Sato'), '', 'two Satos: no guessing');
+  assert.equal(match(people, 'Nobody'), '');
+  assert.equal(match(['Ration Bricks', 'Medical Doses'], 'brick'), 'Ration Bricks');
+  assert.equal(match(['Ration Bricks', 'Medical Doses'], 'medical dose'), 'Medical Doses');
+  assert.equal(match(['The Bridge', 'The Starlight Casino'], 'the casino'), 'The Starlight Casino');
+  assert.equal(match(['The Bridge', 'Bridge Deck'], 'the bridge'), 'The Bridge', 'exact first');
+  assert.equal(match(['Bridge Deck', 'The Bridge Hall'], 'bridge'), '', 'two fit, neither exactly');
+
+  const bible = tinyBible(['hunger']);
+  const state = initialState(bible);
+  const { applied } = applyEffects(state, bible, [{ type: 'use', character: 'ada', key: 'loaves of bread', amount: 1 }]);
+  assert.equal(applied.length, 0, 'unknown words still fail');
+  const ok = applyEffects(state, bible, [{ type: 'feeling', character: 'Ada', target: 'tom', key: 'trust', amount: 1, text: '' }]);
+  assert.equal(ok.applied[0].target ?? 'Tom', 'Tom');
+});
+
+test('people eat along the way when very hungry and carrying food; without food they stay hungry', () => {
+  const bible = tinyBible(['hunger']);
+  const state = initialState(bible);
+  state.characters.Ada.needs.hunger = 75;
+  state.characters.Tom.needs.hunger = 90;
+  const meals = eatAlongTheWay(state, bible, []);
+  assert.deepEqual(meals.map((m) => [m.character, m.key, m.amount]), [['Ada', 'bread', 1]]);
+  assert.equal(state.characters.Ada.holdings.bread, 1);
+  assert.equal(state.characters.Ada.needs.hunger, 45);
+  assert.equal(state.characters.Tom.needs.hunger, 90, 'Tom has nothing to eat');
+  state.characters.Ada.needs.hunger = 80;
+  assert.deepEqual(eatAlongTheWay(state, bible, [{ type: 'use', character: 'Ada', key: 'bread', amount: 1 }]), [], 'already ate this hour');
+  assert.deepEqual(eatAlongTheWay(initialState(tinyBible()), tinyBible(), []), [], 'no hunger in this world');
 });
 
 test('the hour passes: hunger, starving, sleep at 23, waking at 6, countdowns at midnight, death', () => {
@@ -231,6 +267,8 @@ test('the gods: a whisper reaches one mind and is remembered; an event is made t
   assert.deepEqual(hour.tick.detail.gods, { events: ['A stranger knocks at the door.'], whispers: { Tom: 'She is hiding something.' } });
   assert.match(hour.state.characters.Tom.memories.at(-1), /A thought came to me, from nowhere: She is hiding something\./);
   assert.ok(salienceOf(hour.tick.detail) >= 3, 'what the gods send counts');
+  assert.deepEqual(hour.state.characters.Tom.tries, ['Day 1, 08:00 (morning): Wait.']);
+  assert.match(perceptionPrompt({ state: hour.state, name: 'Tom', tick: 2 }), /# What you tried in the last hours\n- Day 1, 08:00 \(morning\): Wait\./);
   assert.deepEqual(voicesOf(hour.tick.detail), { Tom: { say: 'Did you hear that?' } }, 'everyone hears what is said aloud');
   assert.equal(voicesOf(hour.tick.detail, { admin: true }).Tom.whisper, 'She is hiding something.');
 
