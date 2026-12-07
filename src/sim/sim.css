@@ -375,7 +375,8 @@ body.sim {
 }
 
 /* The web of feelings: one colour per aspect, in a fixed order (validated for colour blindness, light and dark). */
-.web {
+.web,
+.matrix-wrap {
   --trust: #257de0;
   --resentment: #f47230;
   --affection: #00b894;
@@ -395,6 +396,7 @@ body.sim {
 }
 @media (prefers-color-scheme: dark) {
   .web,
+  .matrix-wrap,
   .legend {
     --trust: #338ced;
     --resentment: #e76624;
@@ -605,4 +607,167 @@ body.sim {
   max-height: 320px;
   object-fit: cover;
   border-radius: 6px;
+}
+
+/* The gods' marks on the timeline. */
+.tl-bars rect.god {
+  fill: #8b5cf6;
+}
+.gods {
+  color: #8b5cf6;
+}
+
+/* Bubbles over the scene. */
+.scene-wrap {
+  position: relative;
+}
+.scene-wrap .bubbles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.bubble {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: min(280px, 80%);
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25), 0 0 0 1px color-mix(in srgb, var(--faint) 40%, transparent);
+  font-size: 0.85em;
+  line-height: 1.35;
+  pointer-events: auto;
+  z-index: 2;
+}
+.bubble:not(.full) {
+  max-width: 200px;
+  font-size: 0.78em;
+  z-index: 1;
+}
+.bubble::after {
+  content: '';
+  position: absolute;
+  left: calc(50% - 7px);
+  bottom: -7px;
+  border: 7px solid transparent;
+  border-bottom: 0;
+  border-top-color: var(--bg);
+}
+.bubble.quiet {
+  opacity: 0.85;
+}
+.bubble p {
+  margin: 4px 0;
+}
+.bubble .bubble-head {
+  font-weight: 600;
+}
+.bubble .thinks {
+  font-style: italic;
+  color: var(--faint);
+}
+.bubble .thinks::before {
+  content: '(thinks) ';
+  font-style: normal;
+}
+.bubble .row {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.bubble button {
+  font: inherit;
+  font-size: 0.85em;
+  padding: 2px 8px;
+}
+.hint {
+  margin: 4px 0 0;
+  color: var(--faint);
+}
+
+/* The gods' panel (admins). */
+.god-form {
+  margin: 16px 0;
+  padding: 10px 12px;
+  border-left: 3px solid #8b5cf6;
+}
+.god-form h3 {
+  margin: 0 0 6px;
+}
+.god-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+}
+.god-list li.waiting {
+  color: #8b5cf6;
+}
+.god-list button {
+  font-size: 0.85em;
+  margin-left: 6px;
+}
+
+.bubble .mini-needs .need {
+  grid-template-columns: 4em 1fr 1.8em;
+  font-size: 0.85em;
+}
+.map .room {
+  cursor: zoom-in;
+}
+.map .room.focus {
+  grid-column: 1 / -1;
+  cursor: zoom-out;
+}
+.map .room.focus .room-name {
+  font-size: 1.15em;
+}
+
+.bubble.below::after {
+  bottom: auto;
+  top: -7px;
+  border: 7px solid transparent;
+  border-top: 0;
+  border-bottom-color: var(--bg);
+}
+
+/* The feelings as a matrix (admins). */
+.matrix-wrap {
+  overflow-x: auto;
+}
+.matrix {
+  border-collapse: collapse;
+  font-size: 0.8em;
+  margin: 6px 0;
+}
+.matrix th {
+  font-weight: 500;
+  color: var(--faint);
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+.matrix th[scope='row'] {
+  text-align: right;
+}
+.matrix .corner {
+  font-weight: 400;
+  font-size: 0.85em;
+}
+.matrix td {
+  padding: 2px;
+  border: 1px solid color-mix(in srgb, var(--faint) 20%, transparent);
+}
+.matrix td.self {
+  background: color-mix(in srgb, var(--faint) 10%, transparent);
+}
+.matrix .cell {
+  display: block;
+  width: 64px;
+  height: 52px;
+}
+.matrix .axis {
+  stroke: color-mix(in srgb, var(--faint) 45%, transparent);
+  stroke-width: 0.5;
 }

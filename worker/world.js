@@ -7,9 +7,12 @@ import { addSpend, dayOf, overBudget } from './cost.js';
 import { placeholderMinds } from './placeholder.js';
 import { RECENT_TICKS, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
-import { MEMORIES_AFTER_DAY, clockAt, initialState } from './rules.js';
+import { MEMORIES_AFTER_DAY, applyEffects, clockAt, initialState } from './rules.js';
 import { MOMENTS_PER_DAY, PARALLEL_MINDS, runHour } from './sim.js';
-import { publicSnapshot, replayHour, salienceOf, snapshotOf } from './timeline.js';
+import { publicSnapshot, replayHour, salienceOf, snapshotOf, voicesOf } from './timeline.js';
+
+/** What an admin can do to a world, as a minor god. Events and whispers wait for the next hour; the rest is at once. */
+const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown'];
 import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
 
 /** Seconds between painting rounds while pictures are waiting (instead of waiting for the next hour). */
@@ -49,6 +52,8 @@ export class World extends DurableObject {
       CREATE TABLE IF NOT EXISTS pictures (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, kind TEXT, subject TEXT,
         model TEXT, prompt TEXT, mime TEXT, bytes BLOB);
       CREATE TABLE IF NOT EXISTS chronicle (day INTEGER PRIMARY KEY, at TEXT, title TEXT, text TEXT);
+      CREATE TABLE IF NOT EXISTS interventions (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by TEXT, kind TEXT,
+        target TEXT, amount INTEGER, text TEXT, status TEXT, tick INTEGER);
     `);
     // Columns added since a world was first made: added in place, so a running world carries on.
     this.addColumn('ticks', 'detail', 'TEXT'); // step 2: what happened inside each hour
@@ -104,18 +109,38 @@ export class World extends DurableObject {
     return done;
   }
 
+  /** What the gods did in each hour: { tick: [{ kind, target, amount, text }] }; whispers only for admins. */
+  godsByTick({ admin = false, after = 0 } = {}) {
+    const byTick = {};
+    for (const g of this.sql.exec("SELECT tick, kind, target, amount, text FROM interventions WHERE status = 'done' AND tick > ? ORDER BY id", after).toArray()) {
+      if (g.kind === 'whisper' && !admin) continue;
+      (byTick[g.tick] ??= []).push({ kind: g.kind, target: g.target, amount: g.amount, text: g.text });
+    }
+    return byTick;
+  }
+
   /** The timeline: every hour after `after`, with its salience and the world's snapshot (feelings for admins). */
   timeline({ admin = false, after = 0 } = {}) {
     this.count();
     // Hours from before the timeline are rebuilt on the first look (a few hundred take milliseconds).
     for (let i = 0; i < 10 && this.backfillTimeline(100) > 0; i++);
     const moments = this.pictureIndex().moment;
+    const gods = this.godsByTick({ admin, after: Number(after) || 0 });
     return this.sql
-      .exec('SELECT n, clock, headline, salience, snapshot FROM ticks WHERE n > ? ORDER BY n', Number(after) || 0)
+      .exec('SELECT n, clock, headline, salience, snapshot, detail FROM ticks WHERE n > ? ORDER BY n', Number(after) || 0)
       .toArray()
       .map((t) => {
         const snapshot = parse(t.snapshot);
-        return { n: t.n, clock: t.clock, headline: t.headline, salience: t.salience ?? 0, moment: moments[t.n] ?? null, snapshot: admin ? snapshot : publicSnapshot(snapshot) };
+        return {
+          n: t.n,
+          clock: t.clock,
+          headline: t.headline,
+          salience: t.salience ?? 0,
+          moment: moments[t.n] ?? null,
+          snapshot: admin ? snapshot : publicSnapshot(snapshot),
+          voices: voicesOf(parse(t.detail), { admin }),
+          gods: gods[t.n] ?? [],
+        };
       });
   }
 
@@ -578,6 +603,13 @@ export class World extends DurableObject {
         }
       }
       const n = this.lastTick() + 1;
+      // What the gods sent: every waiting event, and whispers to whoever is awake to hear them.
+      const waiting = this.sql.exec("SELECT id, kind, target, text FROM interventions WHERE status = 'waiting' ORDER BY id").toArray();
+      const events = waiting.filter((w) => w.kind === 'event');
+      const whispers = {};
+      for (const w of waiting.filter((x) => x.kind === 'whisper' && state.characters[x.target]?.status === 'awake')) {
+        whispers[w.target] = whispers[w.target] ? `${whispers[w.target]} ${w.text}` : w.text;
+      }
       const random = randomFrom(this.get('rngState'));
       const hour = await runHour({
         minds,
@@ -588,6 +620,8 @@ export class World extends DurableObject {
         random,
         momentsLeft: this.momentsLeft(n),
         story: this.storySoFar(),
+        events: events.map((e) => e.text),
+        whispers,
       });
       this.set('rngState', random.state);
       // The placeholder's calls cost nothing and would only fill the recorder.
@@ -603,6 +637,13 @@ export class World extends DurableObject {
         tick.n, tick.at, tick.clock, tick.roll, tick.headline, tick.prose, json(tick.detail), json(snapshotOf(hour.state)), salienceOf(tick.detail),
       );
       this.set('state', hour.state);
+      // Delivered: the events, and the whispers of those who thought this hour (the others wait).
+      const heard = tick.detail.gods?.whispers ?? {};
+      for (const w of waiting) {
+        if (w.kind === 'event' || (w.kind === 'whisper' && heard[w.target])) {
+          this.sql.exec("UPDATE interventions SET status = 'done', tick = ? WHERE id = ?", n, w.id);
+        }
+      }
       const moment = tick.detail.moment;
       if (moment) {
         const day = clockAt(n).day;
@@ -669,6 +710,7 @@ export class World extends DurableObject {
       pictures: this.pictureIndex(),
       chronicle: this.chronicle({ admin: true }),
       resources: this.resources(),
+      interventions: this.interventions(),
     };
     if (admin) {
       view.recentCalls = this.sql
@@ -757,7 +799,7 @@ export class World extends DurableObject {
     }
 
     // The previous world's ticks and calls go; today's spending is kept, so a new world can't reset the budget.
-    this.sql.exec('DELETE FROM ticks; DELETE FROM calls; DELETE FROM pictures; DELETE FROM chronicle;');
+    this.sql.exec('DELETE FROM ticks; DELETE FROM calls; DELETE FROM pictures; DELETE FROM chronicle; DELETE FROM interventions;');
     const number = Number.isInteger(seedNumber) ? seedNumber >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];
     this.set('seed', seed);
     this.set('seedNumber', number);
@@ -810,6 +852,58 @@ export class World extends DurableObject {
     this.schedule();
     this.broadcast({ type: 'status', status: this.status() });
     return this.status();
+  }
+
+  /**
+   * The gods intervene: an event the narrator brings into the next hour, a whisper in one person's mind (heard
+   * the next hour they're awake), or a change to the common stores or a deadline, at once (and the narrator is
+   * told). With `now`, the next hour runs straight away.
+   */
+  async intervene({ kind, target = '', amount = 0, text = '', now = false }, by = 'admin') {
+    this.count();
+    const bible = this.get('bible');
+    const state = this.get('state');
+    if (!bible || !state) throw new Error('There is no world yet.');
+    if (!INTERVENTIONS.includes(kind)) throw new Error('Unknown intervention.');
+    text = String(text ?? '').trim().slice(0, 600);
+    amount = Math.round(Number(amount) || 0);
+    let status = 'waiting';
+    if (kind === 'event' && !text) throw new Error('Say what happens.');
+    if (kind === 'whisper') {
+      if (!state.characters[target]) throw new Error('Whisper to whom?');
+      if (!text) throw new Error('Say what they think.');
+    }
+    if (kind === 'stores' || kind === 'countdown') {
+      if (!amount) throw new Error('By how much?');
+      const effect = kind === 'stores' ? { type: 'world', key: target, amount, text: text || 'sent by the gods' } : { type: 'countdown', key: target, amount, text: text || 'sent by the gods' };
+      const { applied, rejected } = applyEffects(state, bible, [effect]);
+      if (!applied.length) throw new Error(`Not possible: ${rejected[0]?.why ?? 'unknown'}.`);
+      const a = applied[0];
+      const change = kind === 'stores' ? `The common stores of ${a.key} ${a.amount >= 0 ? 'grow' : 'shrink'} by ${Math.abs(a.amount)}` : `${a.key} moves ${Math.abs(a.amount)} day${Math.abs(a.amount) === 1 ? '' : 's'} ${a.amount >= 0 ? 'later' : 'sooner'}`;
+      state.notes = [...(state.notes ?? []), `${change}${text ? ` (${text})` : ', and nobody knows why'}.`];
+      this.set('state', state);
+      [target, amount, status] = [a.key, a.amount, 'done'];
+    }
+    this.sql.exec(
+      'INSERT INTO interventions (at, by, kind, target, amount, text, status, tick) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      new Date().toISOString(), by, kind, target, amount, text, status, status === 'done' ? this.lastTick() + 1 : null,
+    );
+    this.event('gods', `${kind}${target ? ` ${target}` : ''}${amount ? ` ${amount > 0 ? '+' : ''}${amount}` : ''}${text ? `: ${text}` : ''}`);
+    if (now) return this.tickNow();
+    this.broadcast({ type: 'world' });
+    return { interventions: this.interventions(), status: this.status() };
+  }
+
+  /** Takes back an intervention that hasn't happened yet. */
+  cancelIntervention(id) {
+    this.count();
+    this.sql.exec("DELETE FROM interventions WHERE id = ? AND status = 'waiting'", Number(id));
+    return { interventions: this.interventions(), status: this.status() };
+  }
+
+  /** Interventions waiting, then the latest done (admins). */
+  interventions() {
+    return this.sql.exec("SELECT * FROM interventions ORDER BY status = 'waiting' DESC, id DESC LIMIT 30").toArray();
   }
 
   /** Runs a tick now (by hand); the clock starts counting again from here. */

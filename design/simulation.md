@@ -124,10 +124,12 @@ For a simulation budget of **$50 a month** (half the monthly credits), all estim
 
 **Suggested first world:** 6–8 main characters, a village of ~50 people as a crowd, a tick every 20–30 minutes: about $20–30 a month.
 
-## Interventions (you, as a minor god)
+## Interventions (you, as a minor god) (built)
 
 - **Events:** "a storm hits", "a stranger arrives", "the well runs dry". Queued and handed to the narrator at the next tick.
 - **Whispers:** a thought or dream planted in one character's mind.
+- **Stores and deadlines:** change the common stores or move a countdown, at once (the narrator is told the next hour).
+- **How it is built:** the `interventions` table in the world; events and whispers wait until the next hour runs (a whisper until the next hour its person is awake) and are marked with the hour that delivered them; waiting ones can be cancelled; "and run the hour now" ticks at once. A whisper comes into the character's prompt as a thought from nowhere and is remembered; events go to the narrator under "Sent by the gods this hour", and even wake it at night. The timeline marks hours the gods touched (whispers only for admins) and they count towards salience.
 - **Clock:** pause, resume, change the tick speed, run one tick now.
 - **New world:** start another seed. Each world is its own Durable Object, so several can run side by side.
 
@@ -241,8 +243,11 @@ The narrator's prose is most of the cost. To stay well inside the $100 monthly c
    - Not yet: characters who stay awake at night.
 3. **Memory layers (built):** the chronicle with the narrator's notes as the story so far, each character's life so far, prompt caching. Not yet: chapters and ages for long-running worlds.
    - Also: a rough meter of the world's Cloudflare use today (requests, duration, storage against the free plan) on the admin page.
-4. **Interventions:** the god panel.
+4. **Interventions (built):** the god panel (events, whispers, stores, deadlines), in the admin section.
 5. **The scene (built):** the 2D map, the web of feelings, and a three.js diorama (`src/sim/scene3d.js`, three.js served from `/vendor/three/`, copied there by the build): places as platforms on a ring with their pictures standing behind, everyone a pawn with their portrait for a head, hopping to the next place when they move, lying down asleep; light by the world's hour, lamps at night; drag to turn, click someone for their card.
    - **The timeline (built):** every hour keeps a snapshot of the world after it (where everyone is, states, belongings, needs, feelings, stores) and a salience score (feelings and drives moved, things changing hands, new goals, deadlines, deaths, pictured hours). The page shows an hour per bar, a scrubber, turning points and Play; choosing an hour shows the map, 3D scene and web as they were, with that hour's story. Hours from before snapshots existed are rebuilt by replaying each hour's recorded effects from the bible's start (`worker/timeline.js`), checked against the real world where the replay ends. Feelings in snapshots are for admins only.
-   - Not yet: plans played out between ticks (walking routes, speech bubbles), a real layout of places from the bible.
+   - **Bubbles (built):** click someone (2D or 3D) for a bubble over them: mood, needs as bars, where they are and what they carry, what they said this hour; for admins also what they thought, tried and were whispered, with Card and Whisper buttons. "Voices" shows a speech bubble over everyone who spoke in the hour shown. Timeline rows carry each hour's voices (said aloud for everyone; thoughts for admins).
+   - **Places (built):** click a place in 3D to fly in to it ("Whole world" flies back); pan with right-drag, Shift-drag, two fingers or the arrow keys, kept over the world. In 2D, click a room to make it full width.
+   - **Matrix (built):** next to the web, the same feelings as a matrix: a row per who feels, a column per about whom, five small bars per cell.
+   - Not yet: plans played out between ticks (walking routes), a real layout of places from the bible.
 6. **Extras:** character blogs, pictures, replay, several worlds.

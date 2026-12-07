@@ -104,8 +104,8 @@ function feelingsText(feelings) {
   return lines.length ? lines.join('\n') : '- No strong feelings about anyone yet.';
 }
 
-/** What one character perceives and remembers right now. */
-export function perceptionPrompt({ state, name, tick }) {
+/** What one character perceives and remembers right now (and a thought the gods planted, if any). */
+export function perceptionPrompt({ state, name, tick, whisper = '' }) {
   const c = state.characters[name];
   const clock = clockAt(tick);
   const here = companions(state, name);
@@ -123,6 +123,7 @@ export function perceptionPrompt({ state, name, tick }) {
     `# How you feel about others (-10 to 10)\n${feelingsText(c.feelings)}`,
     `# Your goals\nLong-term: ${c.goals.long}\nToday: ${c.goals.today || 'not decided yet'}`,
     `# What you remember lately (most recent last)\n${c.memories.length ? c.memories.map((m) => `- ${m}`).join('\n') : '- Nothing new yet.'}`,
+    whisper ? `# A thought that comes to you this hour, from nowhere you can name\n${whisper}` : '',
     'What do you try to do this hour?',
   ]
     .filter(Boolean)
@@ -158,6 +159,8 @@ Write:
 - witnessed: for each character who saw or heard something this hour, one short line in their own words of what they now remember (what they could know, not others' hidden thoughts).
 - moment: whether this hour deserves a picture. Only a few hours a day can have one (you're told how many are left today): save them for turning points, confrontations, discoveries, tender or terrible scenes, never routine. If so, describe the picture in one or two visual sentences (who, where, doing what, the light and mood; no names of real artists) and list the characters in it. Otherwise picture false, scene "" and no people.
 
+Sometimes the world's owner, like a minor god, sends an event ("Sent by the gods this hour"). Make it happen this hour, woven in so it fits the world and its tone, with effects to match. Don't mention gods unless this world believes in them.
+
 Effects must match the prose. Only use names exactly as they are written in the world.`;
 
 /** The narrator's system: the rules and the world, then the story so far (which changes once a world day). */
@@ -181,7 +184,7 @@ export function storySoFar(chronicle) {
 }
 
 /** The changing part of the narrator's prompt: the state of the world, what happened recently, and this hour's intentions. */
-export function narratorPrompt({ state, tick, recent, decisions, worldRoll, notes, momentsLeft = 0 }) {
+export function narratorPrompt({ state, tick, recent, decisions, worldRoll, notes, momentsLeft = 0, events = [] }) {
   const clock = clockAt(tick);
   const people = Object.entries(state.characters)
     .map(([name, c]) => {
@@ -203,6 +206,7 @@ export function narratorPrompt({ state, tick, recent, decisions, worldRoll, note
     `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${countdowns}`,
     `## People\n${people}`,
     notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
+    events.length ? `## Sent by the gods this hour (make these happen)\n${events.map((e) => `- ${e}`).join('\n')}` : '',
     `## What each awake character tries this hour\n${minds}`,
     `## Dice for the world itself this hour: ${worldRoll}/20`,
     `## Pictures left today: ${momentsLeft}`,

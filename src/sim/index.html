@@ -24,9 +24,15 @@
         <div class="scene-switch" role="group" aria-label="View">
           <button type="button" data-scene="map">Map</button>
           <button type="button" data-scene="3d">3D</button>
+          <button type="button" id="voices" aria-pressed="false" title="What everyone said in this hour">Voices</button>
+          <button type="button" id="overview" hidden>Whole world</button>
         </div>
-        <div id="scene3d" class="scene3d" hidden></div>
-        <div id="map" class="map" aria-label="Where everyone is"></div>
+        <div id="scene-wrap" class="scene-wrap">
+          <div id="scene3d" class="scene3d" hidden></div>
+          <div id="map" class="map" aria-label="Where everyone is"></div>
+          <div id="bubbles" class="bubbles"></div>
+        </div>
+        <p class="small hint" id="scene-hint">Click someone to hear them, or a place to go closer.</p>
         <div id="timeline" class="timeline" hidden></div>
         <div id="hour-view" class="hour-view" hidden></div>
         <div id="place-pictures" class="place-pictures"></div>
@@ -41,7 +47,12 @@
 
       <section id="web-section" hidden>
         <h2>Who feels what</h2>
+        <div class="scene-switch" role="group" aria-label="Show feelings as">
+          <button type="button" data-feelings="web">Web</button>
+          <button type="button" data-feelings="matrix">Matrix</button>
+        </div>
         <div id="web" class="web"></div>
+        <div id="matrix" class="matrix-wrap" hidden></div>
         <p id="web-legend" class="legend small"></p>
         <details>
           <summary>As a list</summary>
@@ -82,6 +93,26 @@
           </div>
         </form>
         <p id="admin-message" class="message" role="status"></p>
+        <form id="god-form" class="god-form">
+          <h3>The gods</h3>
+          <div class="row">
+            <select id="god-kind" aria-label="What to do">
+              <option value="event">Make something happen</option>
+              <option value="whisper">Whisper a thought to someone</option>
+              <option value="stores">Change the common stores</option>
+              <option value="countdown">Move a deadline</option>
+            </select>
+            <select id="god-target" aria-label="To whom or what"></select>
+            <label id="god-amount-label">by <input id="god-amount" type="number" step="1" value="1" /></label>
+          </div>
+          <textarea id="god-text" rows="2"></textarea>
+          <p id="god-help" class="small"></p>
+          <div class="row">
+            <label><input id="god-now" type="checkbox" /> and run the hour now</label>
+            <button type="submit">Send</button>
+          </div>
+          <ul id="god-list" class="small god-list"></ul>
+        </form>
         <details>
           <summary>Flight recorder (latest)</summary>
           <ul id="calls" class="small"></ul>

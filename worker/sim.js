@@ -11,7 +11,7 @@ export const MOMENTS_PER_DAY = 4;
  * Runs hour `tick`. Never changes `state`: gives the next state instead, or `error` (and no state) if the
  * narrator couldn't tell the hour, so a failed hour can simply be tried again. `records` are every call made.
  */
-export async function runHour({ minds, bible, state, tick, recent, random, momentsLeft = 0, story = '' }) {
+export async function runHour({ minds, bible, state, tick, recent, random, momentsLeft = 0, story = '', events = [], whispers = {} }) {
   const next = structuredClone(state);
   const records = [];
   const who = actors(next);
@@ -24,7 +24,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   for (let i = 0; i < who.length; i += PARALLEL_MINDS) {
     await Promise.all(
       who.slice(i, i + PARALLEL_MINDS).map(async (name) => {
-        const { record, result } = await minds.decide({ bible, state: next, name, tick });
+        const { record, result } = await minds.decide({ bible, state: next, name, tick, whisper: whispers[name] });
         records.push(record);
         minded[name] = result;
       }),
@@ -34,12 +34,12 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   const decisions = {};
   for (const name of who) if (minded[name]) decisions[name] = { ...minded[name], roll: rolls[name] };
 
-  // Nobody awake: the night passes without asking anyone (and costs nothing).
+  // Nobody awake and nothing sent by the gods: the night passes without asking anyone (and costs nothing).
   let told;
-  if (!who.length) {
+  if (!who.length && !events.length) {
     told = { headline: 'The night passes', prose: `${clockAt(tick).label.split(' (')[0]}. Everyone sleeps.`, effects: [], witnessed: [] };
   } else {
-    const { record, result } = await minds.narrate({ bible, story, state: next, tick, recent, decisions, worldRoll, notes, momentsLeft });
+    const { record, result } = await minds.narrate({ bible, story, state: next, tick, recent, decisions, worldRoll, notes, momentsLeft, events });
     records.push(record);
     if (!result) return { error: record.error ?? 'the narrator gave no answer', records };
     told = result;
@@ -53,6 +53,9 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   const { applied, rejected } = applyEffects(next, bible, told.effects);
   const moment = momentOf(told.moment, momentsLeft, next);
   remember(next, told.witnessed, clockAt(tick).label);
+  // A whisper reached whoever decided this hour; they keep it as their own thought.
+  const whispered = Object.fromEntries(Object.entries(whispers).filter(([name]) => decisions[name]));
+  remember(next, Object.entries(whispered).map(([character, text]) => ({ character, memory: `A thought came to me, from nowhere: ${text}` })), clockAt(tick).label);
   next.notes = passHour(next, tick + 1);
 
   return {
@@ -64,7 +67,7 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
       roll: worldRoll,
       headline: String(told.headline ?? '').slice(0, 120),
       prose: String(told.prose ?? ''),
-      detail: { decisions, worldRoll, notes, applied, rejected, witnessed: told.witnessed ?? [], moment },
+      detail: { decisions, worldRoll, notes, applied, rejected, witnessed: told.witnessed ?? [], moment, gods: { events, whispers: whispered } },
     },
   };
 }

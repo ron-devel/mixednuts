@@ -32,10 +32,14 @@ window.SimViews = (() => {
     return stray ? [...view.bible.places, { name: 'Elsewhere', description: '' }] : view.bible.places;
   }
 
+  let mapPick = null;
+  let focusedRoom = null; // a room clicked: shown across the whole map
   function map(root, view, onPick) {
     lastView = view;
+    mapPick = onPick;
     if (mapRoot !== root) {
       mapRoot = root;
+      root.addEventListener('click', () => mapPick?.(null)); // a click on nothing
       root.replaceChildren(make('div', { class: 'rooms' }), make('div', { class: 'tokens' }));
       new ResizeObserver(() => place(false)).observe(root);
     }
@@ -44,8 +48,9 @@ window.SimViews = (() => {
     const known = view.bible.places.map((p) => p.name);
     roomsEl.replaceChildren(
       ...rooms.map((p) => {
-        const room = make('div', { class: 'room', title: p.description ?? '' });
+        const room = make('div', { class: `room${focusedRoom === p.name ? ' focus' : ''}`, title: p.description ?? '' });
         room.dataset.place = p.name;
+        room.addEventListener('click', () => focusRoom(focusedRoom === p.name ? null : p.name));
         const picture = view.pictures?.place?.[p.name];
         if (picture) room.style.backgroundImage = `url(${pictureUrl(picture)})`;
         const here = Object.values(view.state.characters).filter((c) => (known.includes(p.name) ? c.location === p.name : !known.includes(c.location)));
@@ -62,7 +67,10 @@ window.SimViews = (() => {
       if (!token) {
         token = make('button', { class: 'token', type: 'button' });
         token.dataset.name = name;
-        token.addEventListener('click', () => onPick?.(name));
+        token.addEventListener('click', (event) => {
+          event.stopPropagation();
+          mapPick?.(name);
+        });
         tokens.set(name, token);
         layer.append(token);
       }
@@ -95,7 +103,7 @@ window.SimViews = (() => {
     const perRowOf = (room) => Math.max(1, Math.floor((room.clientWidth - 12) / TOKEN));
     for (const room of rooms) {
       const rows = Math.ceil((byRoom[room.dataset.place] ?? []).length / perRowOf(room));
-      room.style.minHeight = `${Math.max(110, 40 + rows * (TOKEN + 12))}px`;
+      room.style.minHeight = `${Math.max(room.classList.contains('focus') ? 240 : 110, 40 + rows * (TOKEN + 12))}px`;
     }
     for (const room of rooms) {
       const names = (byRoom[room.dataset.place] ?? []).sort();
@@ -221,11 +229,66 @@ window.SimViews = (() => {
         item.append(make('span', { class: `swatch bg-${a}` }), a);
         return item;
       }),
-      make('span', { class: 'key-note' }, `Arrow: who feels it → about whom. Width: how strongly. Dashed: the opposite (distrust, dislike). Only the strongest feeling each way, from ±${MIN_STRENGTH}.`),
+      make('span', { class: 'key-note' }, `Web: an arrow from who feels it to whom it is about, as wide as it is strong, dashed for the opposite (distrust, dislike); only the strongest feeling each way, from ±${MIN_STRENGTH}. Matrix: every feeling, a bar up for it and down for its opposite, full at ±${MAX_FEELING}.`),
     );
     const sorted = [...lines].sort((x, y) => x.from.localeCompare(y.from) || Math.abs(y.top.value) - Math.abs(x.top.value));
     listRoot.replaceChildren(...(sorted.length ? sorted.map((l) => make('li', {}, describe(l))) : [make('li', {}, 'No feelings yet.')]));
   }
 
-  return { map, web };
+  /**
+   * The same feelings as a matrix: a row for who feels, a column for about whom, and in each cell a small bar
+   * per feeling (up for the feeling, down for its opposite), so every pair and every feeling is visible at once.
+   */
+  const MAX_FEELING = 10;
+  function matrix(root, view) {
+    const names = Object.keys(view.state.characters);
+    const table = make('table', { class: 'matrix' });
+    const head = make('tr');
+    head.append(make('th', { class: 'corner' }, 'feels → about'), ...names.map((n) => make('th', { scope: 'col' }, n.split(/\s+/)[0])));
+    table.append(head);
+    for (const from of names) {
+      const row = make('tr');
+      row.append(make('th', { scope: 'row' }, from));
+      for (const to of names) {
+        const cell = make('td');
+        if (from === to) {
+          cell.className = 'self';
+          row.append(cell);
+          continue;
+        }
+        const f = view.state.characters[from].feelings?.[to] ?? {};
+        const shown = ASPECTS.filter((a) => f[a]);
+        const svg = make('svg:svg', { viewBox: `0 0 ${ASPECTS.length * 8} 40`, class: 'cell', role: 'img', 'aria-label': shown.length ? describe({ from, to, all: shown.map((a) => ({ aspect: a, value: f[a] })) }) : `${from} → ${to}: nothing yet` });
+        svg.append(make('svg:line', { x1: 0, x2: ASPECTS.length * 8, y1: 20, y2: 20, class: 'axis' }));
+        ASPECTS.forEach((a, i) => {
+          const v = Math.max(-MAX_FEELING, Math.min(MAX_FEELING, f[a] ?? 0));
+          if (!v) return;
+          const h = Math.max(2, (Math.abs(v) / MAX_FEELING) * 19);
+          svg.append(make('svg:rect', { x: i * 8 + 1, y: v > 0 ? 20 - h : 20, width: 6, height: h, rx: 1, class: `fill-${a}` }));
+        });
+        svg.append(make('svg:title', {}, svg.getAttribute('aria-label')));
+        cell.append(svg);
+        row.append(cell);
+      }
+      table.append(row);
+    }
+    root.replaceChildren(table);
+  }
+
+  /** Makes one room big (or none: `null`), and moves everyone to fit. */
+  function focusRoom(name) {
+    focusedRoom = name;
+    for (const room of mapRoot?.querySelectorAll('.room') ?? []) room.classList.toggle('focus', room.dataset.place === name);
+    requestAnimationFrame(() => place(true));
+  }
+
+  /** Where someone's token is on the page (client pixels, its top middle), or null. */
+  function tokenAt(name) {
+    const token = tokens.get(name);
+    if (!token || !token.isConnected || !mapRoot?.offsetParent) return null;
+    const box = token.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top };
+  }
+
+  return { map, web, matrix, tokenAt, focusRoom };
 })();

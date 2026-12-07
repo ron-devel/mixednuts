@@ -86,7 +86,7 @@ function faceTexture(name, pictureId, ring) {
   return texture;
 }
 
-export function createScene(container, { onPick } = {}) {
+export function createScene(container, { onPick, onPlace } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.shadowMap.enabled = true;
@@ -104,6 +104,17 @@ export function createScene(container, { onPick } = {}) {
   controls.maxPolarAngle = Math.PI * 0.46;
   controls.minDistance = 6;
   controls.maxDistance = 90;
+  // Pan along the ground (right-drag, Shift-drag, two fingers, or the arrow keys once the scene has focus).
+  controls.screenSpacePanning = false;
+  renderer.domElement.tabIndex = 0;
+  controls.listenToKeyEvents(renderer.domElement);
+  controls.keyPanSpeed = 14;
+  let home = { position: camera.position.clone(), target: new THREE.Vector3() };
+  let fly = null; // the camera on its way somewhere: { from, to, fromTarget, toTarget, start }
+  let worldRadius = 20;
+  function flyTo(position, target) {
+    fly = { from: camera.position.clone(), to: position, fromTarget: controls.target.clone(), toTarget: target, start: performance.now() };
+  }
 
   const hemi = new THREE.HemisphereLight('#dfefff', '#6b5a43', 1);
   scene.add(hemi);
@@ -147,6 +158,7 @@ export function createScene(container, { onPick } = {}) {
       const colour = new THREE.Color().setHSL((hash(name) % 360) / 360, 0.28, 0.62);
       const platform = new THREE.Mesh(new THREE.CylinderGeometry(PLATFORM, PLATFORM + 0.25, 0.5, 48), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }));
       platform.position.y = 0.25;
+      platform.userData.place = name;
       platform.receiveShadow = true;
       platform.castShadow = true;
       group.add(platform);
@@ -163,6 +175,7 @@ export function createScene(container, { onPick } = {}) {
         });
       }
       board.position.set(0, 2.6, -PLATFORM - 0.2);
+      board.userData.place = name;
       board.castShadow = true;
       board.material.transparent = true;
       group.add(board);
@@ -177,6 +190,9 @@ export function createScene(container, { onPick } = {}) {
     });
     controls.target.set(0, 0, 0);
     camera.position.set(0, radius * 1.6 + 6, radius * 2 + 8);
+    home = { position: camera.position.clone(), target: new THREE.Vector3() };
+    worldRadius = radius;
+    fly = null;
   }
 
   function pawnFor(name, view) {
@@ -296,6 +312,19 @@ export function createScene(container, { onPick } = {}) {
       pawn.label.position.y = 3.2 - 1.8 * pawn.lying;
       if (!far && !pawn.lie) pawn.body.rotation.y = Math.sin(time / 900 + (hash(pawn.name) % 7)) * 0.2;
     }
+    if (fly) {
+      const t = clamp((time - fly.start) / 900, 0, 1);
+      camera.position.lerpVectors(fly.from, fly.to, ease(t));
+      controls.target.lerpVectors(fly.fromTarget, fly.toTarget, ease(t));
+      if (t === 1) fly = null;
+    }
+    // Panning stays over the world.
+    const reach = worldRadius + PLATFORM * 3;
+    if (controls.target.length() > reach) {
+      const back = controls.target.clone().setLength(reach).sub(controls.target);
+      controls.target.add(back);
+      camera.position.add(back);
+    }
     controls.update();
     renderer.render(scene, camera);
   }
@@ -310,21 +339,34 @@ export function createScene(container, { onPick } = {}) {
     pointer.set(((event.clientX - box.left) / box.width) * 2 - 1, -((event.clientY - box.top) / box.height) * 2 + 1);
     raycaster.setFromCamera(pointer, camera);
     const targets = [...pawns.values()].flatMap((p) => [p.body, p.head]);
-    return raycaster.intersectObjects(targets, false)[0]?.object.userData.name ?? null;
+    const person = raycaster.intersectObjects(targets, false)[0]?.object.userData.name ?? null;
+    if (person) return { person };
+    const spots = [...places.values()].flatMap((p) => p.group.children.filter((o) => o.userData.place));
+    return { place: raycaster.intersectObjects(spots, false)[0]?.object.userData.place ?? null };
   };
+  /** Flies in to a place, looking at it from the middle of the world. */
+  function zoomTo(name) {
+    const place = places.get(name);
+    if (!place) return;
+    flyTo(place.centre.clone().addScaledVector(place.facing, 11).setY(7.5), place.centre.clone().setY(1.5));
+  }
   renderer.domElement.addEventListener('pointerdown', (event) => (down = { x: event.clientX, y: event.clientY }));
   renderer.domElement.addEventListener('pointerup', (event) => {
     if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 5) {
-      const name = hit(event);
-      if (name) onPick?.(name);
+      const { person, place } = hit(event);
+      onPick?.(person); // null: a click on no one
+      if (place) {
+        zoomTo(place);
+        onPlace?.(place);
+      }
     }
     down = null;
   });
   renderer.domElement.addEventListener('pointermove', (event) => {
     if (event.buttons) return;
-    const name = hit(event);
-    renderer.domElement.style.cursor = name ? 'pointer' : 'grab';
-    renderer.domElement.title = name ? `${name}${pawns.get(name)?.mood ? ` · ${pawns.get(name).mood}` : ''}` : '';
+    const { person: name, place } = hit(event);
+    renderer.domElement.style.cursor = name || place ? 'pointer' : 'grab';
+    renderer.domElement.title = name ? `${name}${pawns.get(name)?.mood ? ` · ${pawns.get(name).mood}` : ''}` : place ? `${place}: click to go closer` : '';
   });
 
   const resize = () => {
@@ -337,8 +379,25 @@ export function createScene(container, { onPick } = {}) {
   new ResizeObserver(resize).observe(container);
   resize();
 
+  /** Where someone's head is on the page (client pixels, just above it), or null when out of sight. */
+  const at = new THREE.Vector3();
+  function project(name) {
+    const pawn = pawns.get(name);
+    if (!pawn) return null;
+    pawn.head.getWorldPosition(at);
+    at.y += 1;
+    at.project(camera);
+    if (at.z > 1 || Math.abs(at.x) > 1.1 || Math.abs(at.y) > 1.1) return null;
+    const box = renderer.domElement.getBoundingClientRect();
+    return { x: box.left + ((at.x + 1) / 2) * box.width, y: box.top + ((1 - at.y) / 2) * box.height };
+  }
+
   return {
     update,
+    project,
+    zoomTo,
+    /** Back to the whole world. */
+    overview: () => flyTo(home.position.clone(), home.target.clone()),
     pause: () => renderer.setAnimationLoop(null),
     resume: () => renderer.setAnimationLoop(frame),
   };

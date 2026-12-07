@@ -17,6 +17,17 @@ export function snapshotOf(state) {
   return { characters, stock: state.stock, countdowns: state.countdowns.map(({ name, days }) => ({ name, days })) };
 }
 
+/** Who said what in an hour (for everyone: it was said out loud) and, for admins, what they thought and tried. */
+export function voicesOf(detail, { admin = false } = {}) {
+  const voices = {};
+  for (const [name, d] of Object.entries(detail?.decisions ?? {})) {
+    const v = d.say ? { say: d.say } : {};
+    if (admin) Object.assign(v, { thought: d.thought, intention: d.intention, whisper: detail.gods?.whispers?.[name] });
+    if (Object.values(v).some(Boolean)) voices[name] = v;
+  }
+  return voices;
+}
+
 /** A snapshot for everyone: feelings are private. */
 export function publicSnapshot(snapshot) {
   if (!snapshot) return null;
@@ -50,6 +61,7 @@ export function salienceOf(detail) {
       }[a.type] ?? 0;
   }
   for (const note of detail.notes ?? []) if (/has died/.test(note)) score += 10;
+  score += 2 * (detail.gods?.events?.length ?? 0) + Object.keys(detail.gods?.whispers ?? {}).length;
   return Math.round(score * 10) / 10;
 }
 

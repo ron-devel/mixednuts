@@ -50,6 +50,8 @@ function hourDetail(detail) {
   );
   const refused = (detail.rejected ?? []).map((r) => `${r.effect.type} ${r.effect.character ?? ''} ${r.effect.key ?? ''}: ${r.why}`);
   const parts = [list(minds.length ? minds : ['Nobody awake.'])];
+  const gods = [...(detail.gods?.events ?? []).map((e) => `Event: ${e}`), ...Object.entries(detail.gods?.whispers ?? {}).map(([n, w]) => `Whispered to ${n}: ${w}`)];
+  if (gods.length) parts.push(el('h4', 'Sent by the gods'), list(gods));
   if (detail.notes?.length) parts.push(el('h4', 'Also this hour'), list(detail.notes));
   parts.push(el('h4', 'Changes'), list(changes.length ? changes : ['None.']));
   if (refused.length) parts.push(el('h4', 'Refused by the rules'), list(refused, 'refused'));
@@ -212,6 +214,7 @@ function render(view) {
     );
     $('events').replaceChildren(...(view.recentEvents ?? []).map((e) => el('li', `${e.at.slice(11, 19)} ${e.kind}: ${e.detail}`)));
     renderResources(view.resources);
+    renderGods(view);
   }
   showStatus(view.status);
 }
@@ -226,6 +229,14 @@ const timeline = SimTimeline.create($('timeline'), {
   },
 });
 let timelineWorld = null;
+let feelingsMode = localStorage.getItem('feelings') ?? 'web';
+document.querySelectorAll('[data-feelings]').forEach((b) =>
+  b.addEventListener('click', () => {
+    feelingsMode = b.dataset.feelings;
+    localStorage.setItem('feelings', feelingsMode);
+    renderScene();
+  }),
+);
 let scene3d = null;
 let sceneMode = localStorage.getItem('scene') ?? (window.innerWidth >= 700 ? '3d' : 'map');
 
@@ -242,13 +253,118 @@ function renderScene() {
   const view = sceneView();
   if (!view) return;
   const clock = timeline.rowOf(timeline.viewing)?.clock ?? state.ticks?.[0]?.clock;
-  SimViews.map($('map'), view, showCard);
+  SimViews.map($('map'), view, pick);
   const feelings = view.me.admin && Object.values(view.state.characters).some((c) => c.feelings);
   $('web-section').hidden = !feelings;
-  if (feelings) SimViews.web($('web'), $('web-list'), $('web-legend'), view);
+  if (feelings) {
+    SimViews.web($('web'), $('web-list'), $('web-legend'), view);
+    SimViews.matrix($('matrix'), view);
+    $('web').hidden = feelingsMode !== 'web';
+    $('matrix').hidden = feelingsMode !== 'matrix';
+    for (const b of document.querySelectorAll('[data-feelings]')) b.setAttribute('aria-pressed', String(b.dataset.feelings === feelingsMode));
+  }
   // The snapshot is the world after that hour: the light of the hour after.
   scene3d?.update(view, { hour: (hourOf(clock) + 1) % 24 });
+  drawBubbles();
 }
+
+// Bubbles over the scene: click someone to see their mood and what they said this hour (and, for admins, what
+// they thought, tried and were whispered); "Voices" shows everyone who spoke.
+let picked = null;
+let voicesOn = localStorage.getItem('voices') === 'on';
+function pick(name) {
+  picked = name && name !== picked ? name : null;
+  drawBubbles();
+}
+/** The hour shown: its row on the timeline (the latest when watching now). */
+const shownRow = () => timeline.rowOf(timeline.viewing) ?? timeline.rowOf(timeline.last);
+
+function bubbleFor(name, { full }) {
+  const view = sceneView();
+  const c = view?.state.characters[name];
+  if (!c) return null;
+  const voice = shownRow()?.voices?.[name] ?? {};
+  // Watching now, admins also have the latest mind on the card.
+  const mind = timeline.viewing == null && state.me.admin && c.mind ? { thought: c.mind.thought, intention: c.mind.intention, ...voice } : voice;
+  const b = el('div', null, `bubble${full ? ' full' : ''}${c.status !== 'awake' ? ' quiet' : ''}`);
+  b.dataset.name = name;
+  if (full) b.append(el('div', `${name} · ${c.status === 'awake' ? c.mood : c.status === 'asleep' ? 'asleep' : c.status}`, 'bubble-head'));
+  if (mind.say) b.append(el('p', `“${mind.say}”`, 'say'));
+  if (full) {
+    // How they are: needs (health and the rest, when the world tracks them) and what they carry.
+    const needs = Object.entries(c.needs ?? {});
+    if (needs.length) {
+      const box = el('div', null, 'mini-needs');
+      box.append(...needs.map(([need, value]) => needBar(need, value)));
+      b.append(box);
+    }
+    b.append(el('p', `at ${c.location} · carries ${amounts(c.holdings)}`, 'small'));
+    if (mind.thought) b.append(el('p', mind.thought, 'thinks'));
+    if (mind.intention) b.append(el('p', `Tries: ${mind.intention}`, 'small'));
+    if (mind.whisper) b.append(el('p', `Whispered: ${mind.whisper}`, 'small secret'));
+    if (!mind.say && !mind.thought) b.append(el('p', c.status === 'awake' ? 'Says nothing this hour.' : c.status === 'asleep' ? 'Zzz…' : 'Gone.', 'small'));
+    const buttons = el('div', null, 'row');
+    const cardButton = el('button', 'Card');
+    cardButton.type = 'button';
+    cardButton.addEventListener('click', () => showCard(name));
+    buttons.append(cardButton);
+    if (state.me.admin && c.status !== 'dead') {
+      const whisper = el('button', 'Whisper');
+      whisper.type = 'button';
+      whisper.addEventListener('click', () => godAim('whisper', name));
+      buttons.append(whisper);
+    }
+    b.append(buttons);
+  }
+  b.addEventListener('click', (event) => event.stopPropagation());
+  return b;
+}
+
+function drawBubbles() {
+  const layer = $('bubbles');
+  const view = sceneView();
+  if (!view) return layer.replaceChildren();
+  if (picked && !view.state.characters[picked]) picked = null;
+  const speakers = voicesOn ? Object.keys(shownRow()?.voices ?? {}).filter((n) => n !== picked && shownRow().voices[n].say) : [];
+  layer.replaceChildren(...[...speakers.map((n) => bubbleFor(n, { full: false })), picked && bubbleFor(picked, { full: true })].filter(Boolean));
+  placeBubbles();
+}
+
+/** Keeps each bubble above its person while the 3D camera turns and the map moves. */
+function placeBubbles() {
+  const layer = $('bubbles');
+  const wrap = $('scene-wrap').getBoundingClientRect();
+  const placed = []; // boxes already placed: a bubble that would overlap one goes higher
+  // The picked person's bubble first (it is last in the layer), then the rest from left to right.
+  const order = [...layer.children].map((b) => ({ b, at: sceneMode === '3d' ? scene3d?.project(b.dataset.name) : SimViews.tokenAt(b.dataset.name) }));
+  order.sort((p, q) => q.b.classList.contains('full') - p.b.classList.contains('full') || (p.at?.x ?? 0) - (q.at?.x ?? 0));
+  for (const { b, at } of order) {
+    b.hidden = !at;
+    if (!at) continue;
+    const [w, h] = [b.offsetWidth, b.offsetHeight];
+    const x = Math.min(Math.max(at.x - wrap.left - w / 2, 4), wrap.width - w - 4);
+    let y = at.y - wrap.top - h - 8;
+    for (const p of placed) if (x < p.x + p.w && p.x < x + w && y < p.y + p.h && p.y < y + h) y = p.y - h - 4;
+    // No room above: below the head instead, pointing up.
+    const below = y < 0;
+    if (below) y = Math.min(at.y - wrap.top + (sceneMode === '3d' ? 70 : 60), wrap.height - h - 4);
+    b.classList.toggle('below', below);
+    placed.push({ x, y, w, h });
+    b.style.transform = `translate(${x}px, ${y}px)`;
+  }
+}
+(function follow() {
+  if ($('bubbles').children.length) placeBubbles();
+  requestAnimationFrame(follow);
+})();
+$('voices').setAttribute('aria-pressed', String(voicesOn));
+$('voices').addEventListener('click', () => {
+  voicesOn = !voicesOn;
+  localStorage.setItem('voices', voicesOn ? 'on' : 'off');
+  $('voices').setAttribute('aria-pressed', String(voicesOn));
+  drawBubbles();
+});
+document.addEventListener('keydown', (event) => event.key === 'Escape' && pick(null));
 
 /** Keeps the timeline up to date: all of it for a new world, then just the new hours. */
 async function followTimeline(view) {
@@ -279,6 +395,8 @@ async function showHour(n) {
     box.replaceChildren(el('div', hour.clock, 'when'), el('h3', hour.headline));
     if (row?.moment) box.append(pictureOf(row.moment, hour.headline, 'moment'));
     for (const paragraph of String(hour.prose).split(/\n\s*\n/)) box.append(el('p', paragraph.trim()));
+    const events = (row?.gods ?? []).filter((g) => g.kind === 'event');
+    if (events.length && !hour.detail) box.append(el('p', `Sent by the gods: ${events.map((g) => g.text).join(' ')}`, 'small gods'));
     if (hour.detail) box.append(hourDetail(hour.detail));
     if (!row?.snapshot) box.append(el('p', 'No record of where everyone was in this hour: the scene shows now.', 'small'));
     box.hidden = false;
@@ -292,13 +410,18 @@ async function setScene(mode) {
   localStorage.setItem('scene', mode);
   for (const b of document.querySelectorAll('[data-scene]')) b.setAttribute('aria-pressed', String(b.dataset.scene === mode));
   $('map').hidden = mode !== 'map';
+  $('overview').hidden = true;
+  $('scene-hint').textContent =
+    mode === '3d'
+      ? 'Click someone to hear them, or a place to go closer. Drag to turn, right-drag or Shift-drag to pan (two fingers on a phone), scroll to zoom.'
+      : 'Click someone to hear them, or a room to make it bigger.';
   $('scene3d').hidden = mode !== '3d';
   if (mode === '3d') {
     if (scene3d) scene3d.resume();
     else {
       try {
         const { createScene } = await import('/sim/scene3d.js');
-        scene3d = createScene($('scene3d'), { onPick: showCard });
+        scene3d = createScene($('scene3d'), { onPick: pick, onPlace: () => ($('overview').hidden = false) });
       } catch (error) {
         $('scene3d').replaceChildren(el('p', `The 3D view can't start here (${error.message}).`, 'small'));
       }
@@ -306,6 +429,10 @@ async function setScene(mode) {
   } else scene3d?.pause();
   renderScene();
 }
+$('overview').addEventListener('click', () => {
+  scene3d?.overview();
+  $('overview').hidden = true;
+});
 document.querySelectorAll('[data-scene]').forEach((b) => b.addEventListener('click', () => setScene(b.dataset.scene)));
 
 /** From the map: brings a person's card into view (and their mind, for admins). */
@@ -332,6 +459,69 @@ function renderResources(r) {
     el('li', `Since midnight UTC (${r.day}), counted by the world itself; exact numbers are in Cloudflare's dashboard under Workers & Pages.`),
   );
 }
+
+// The gods (admins): an event the narrator must bring in, a thought in someone's head, or the stores and
+// deadlines changed by hand. Events and whispers happen in the next hour (a whisper: the next hour they're awake).
+const GOD_HELP = {
+  event: ['A wolf is seen at the edge of the village.', 'Happens in the next hour: the narrator makes it happen, and everyone it touches reacts.'],
+  whisper: ['What if the letter was never sent?', 'A thought that comes to them from nowhere, the next hour they are awake. They remember it.'],
+  stores: ['A crate washes ashore.', 'At once. Why (optional): the narrator is told in the next hour.'],
+  countdown: ['The storm turns early.', 'Days, at once: minus is sooner. Why (optional): the narrator is told in the next hour.'],
+};
+function godTargets(kind) {
+  if (!state?.bible) return [];
+  if (kind === 'whisper') return Object.entries(state.state.characters).filter(([, c]) => c.status !== 'dead').map(([n]) => n);
+  if (kind === 'stores') return state.bible.resources.map((r) => r.name);
+  if (kind === 'countdown') return (state.state.countdowns ?? []).map((cd) => cd.name);
+  return [];
+}
+function godForm() {
+  const kind = $('god-kind').value;
+  const targets = godTargets(kind);
+  const was = $('god-target').value;
+  $('god-target').replaceChildren(...targets.map((t) => el('option', t)));
+  if (targets.includes(was)) $('god-target').value = was;
+  $('god-target').hidden = !targets.length;
+  $('god-amount-label').hidden = !['stores', 'countdown'].includes(kind);
+  $('god-text').placeholder = GOD_HELP[kind][0];
+  $('god-help').textContent = GOD_HELP[kind][1];
+}
+function godAim(kind, target) {
+  $('god-kind').value = kind;
+  godForm();
+  $('god-target').value = target;
+  $('god-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  $('god-text').focus({ preventScroll: true });
+}
+function renderGods(view) {
+  godForm();
+  const rows = view.interventions ?? [];
+  $('god-list').replaceChildren(
+    ...rows.map((g) => {
+      const what = `${g.kind}${g.target ? ` ${g.target}` : ''}${g.amount ? ` ${signed(g.amount)}` : ''}${g.text ? `: ${g.text}` : ''}`;
+      const li = el('li', g.status === 'waiting' ? `Waiting · ${what} ` : `Hour ${g.tick} · ${what}`, g.status);
+      if (g.status === 'waiting') {
+        const cancel = el('button', 'Cancel');
+        cancel.type = 'button';
+        cancel.addEventListener('click', () => admin('intervene/cancel', { id: g.id }));
+        li.append(cancel);
+      }
+      return li;
+    }),
+  );
+}
+$('god-kind').addEventListener('change', godForm);
+$('god-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const ok = await admin('intervene', {
+    kind: $('god-kind').value,
+    target: $('god-target').hidden ? '' : $('god-target').value,
+    amount: Number($('god-amount').value),
+    text: $('god-text').value,
+    now: $('god-now').checked,
+  });
+  if (ok) $('god-text').value = '';
+});
 
 async function load() {
   render(await api(API));
@@ -402,10 +592,14 @@ async function admin(action, body = {}) {
           ? `Painted ${result.painted} picture${result.painted === 1 ? '' : 's'}${result.status.picturesMissing ? `, ${result.status.picturesMissing} to go (press again, or they come with the next hours)` : ''}.`
           : action === 'seed' && result.seeding
             ? 'Opus is writing the world. It replaces this one when it is ready, in a few minutes.'
-            : 'Done.';
+            : action === 'intervene' && !result.tick
+              ? 'Sent.'
+              : 'Done.';
     await load();
+    return true;
   } catch (error) {
     $('admin-message').textContent = error.message;
+    return false;
   }
 }
 

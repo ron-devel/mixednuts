@@ -178,12 +178,12 @@ export function claudeMinds({ apiKey, baseURL }) {
         maxTokens: 32000,
         timeoutMs: 600_000,
       }),
-    decide: ({ bible, state, name, tick }) =>
+    decide: ({ bible, state, name, tick, whisper }) =>
       call(client, {
         purpose: `mind of ${name}`,
         model: CHARACTER_MODEL,
         system: characterSystem(bible, name, state.characters[name].life),
-        prompt: perceptionPrompt({ state, name, tick }),
+        prompt: perceptionPrompt({ state, name, tick, whisper }),
         format: FORMATS.decision,
         effort: 'low',
       }),

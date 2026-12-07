@@ -102,6 +102,14 @@ window.SimTimeline = (() => {
           rect.append(make('svg:title', {}, `${r.clock}: ${r.headline}`));
           return rect;
         }),
+        // A mark above the hours the gods touched.
+        ...rows
+          .filter((r) => r.gods?.length)
+          .map((r) => {
+            const mark = make('svg:rect', { x: r.n - first, y: 0, width: 1, height: 7, class: 'god' });
+            mark.append(make('svg:title', {}, `${r.clock}: sent by the gods: ${r.gods.map((g) => g.text || `${g.target} ${g.amount}`).join('; ')}`));
+            return mark;
+          }),
         make('svg:rect', { x: (viewing ?? last) - first, y: 0, width: 1, height: 100, class: 'cursor' }),
       );
       // Day marks under the bars.

@@ -72,6 +72,8 @@ export default {
         'POST /admin/api/world/resume': async () => reply(await world.resume()),
         'POST /admin/api/world/tick': async () => reply(await world.tickNow()),
         'POST /admin/api/world/paint': async () => reply(await world.paintNow()),
+        'POST /admin/api/world/intervene': async () => reply(await world.intervene(await bodyOf(request), me.email)),
+        'POST /admin/api/world/intervene/cancel': async () => reply(await world.cancelIntervention((await bodyOf(request)).id)),
         'POST /admin/api/world/speed': async () => reply(await world.setSpeed((await bodyOf(request)).tickMinutes)),
       }[route];
       if (hourN?.[1] && request.method === 'GET') {

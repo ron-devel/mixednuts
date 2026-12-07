@@ -92,7 +92,7 @@ export function placeholderDecision({ bible, state, name, tick }) {
 }
 
 /** The narrator's side: each plan meets its dice, and the effects follow the rules. */
-export function placeholderNarration({ bible, state, tick, decisions, worldRoll, momentsLeft = 0 }) {
+export function placeholderNarration({ bible, state, tick, decisions, worldRoll, momentsLeft = 0, events: sent = [] }) {
   const r = randomFrom((hashText(bible.title) ^ Math.imul(tick, 0x85ebca6b)) >>> 0);
   const foods = foodsOf(bible);
   const effects = [];
@@ -153,6 +153,9 @@ export function placeholderNarration({ bible, state, tick, decisions, worldRoll,
     }
   }
 
+  // What the gods sent: it simply happens, and everyone hears of it.
+  for (const text of sent) events.push({ line: `Out of nowhere: ${String(text).replace(/\.?$/, '.')}`, place: '', weight: 8 });
+
   // Deadlines that came due: the supply boat brings bread and leaves again.
   for (const cd of state.countdowns) {
     if (cd.days > 0 || !foods.length) continue;
@@ -177,7 +180,7 @@ export function placeholderNarration({ bible, state, tick, decisions, worldRoll,
   }
 
   const told = events.filter((e) => !e.hidden).sort((a, b) => b.weight - a.weight);
-  const night = !Object.keys(decisions).length;
+  const night = !Object.keys(decisions).length && !sent.length;
   // A picture for the big moments: someone caught, the boat coming in.
   const big = told[0]?.weight >= 5 && momentsLeft > 0 ? told[0] : null;
   const inIt = big ? Object.keys(state.characters).filter((n) => big.line.includes(n)) : [];

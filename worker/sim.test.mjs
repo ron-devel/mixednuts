@@ -9,6 +9,7 @@ import { FULL_DAYS, bibleText, characterSystem, narratorPrompt, narratorSystem, 
 import { randomFrom } from './rng.js';
 import { applyEffects, initialState, passHour, trackedNeeds } from './rules.js';
 import { runHour } from './sim.js';
+import { salienceOf, voicesOf } from './timeline.js';
 
 const NO_MOMENT = { picture: false, scene: '', people: [] };
 
@@ -206,6 +207,43 @@ test('a scripted theft: Tom steals Ada\'s bread, she catches him, and both remem
     place: 'the lamp room',
   });
   assert.equal(state.characters.Tom.holdings.bread, undefined, 'the state given in is not changed');
+});
+
+test('the gods: a whisper reaches one mind and is remembered; an event is made to happen by the narrator', async () => {
+  const bible = tinyBible();
+  const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
+  const seen = {};
+  script = ({ kind, name, prompt }) => {
+    if (kind === 'decision') {
+      seen[name] = prompt;
+      return { thought: '.', intention: 'Wait.', say: name === 'Tom' ? 'Did you hear that?' : '', mood: 'calm' };
+    }
+    seen.narrator = prompt;
+    return { headline: 'A knock', prose: 'Someone knocks at the door below.', effects: [], witnessed: [], moment: NO_MOMENT };
+  };
+  const hour = await runHour({
+    minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(5),
+    events: ['A stranger knocks at the door.'], whispers: { Tom: 'She is hiding something.' },
+  });
+  assert.match(seen.Tom, /A thought that comes to you this hour[^\n]*\nShe is hiding something\./);
+  assert.doesNotMatch(seen.Ada, /She is hiding something/, 'only Tom hears it');
+  assert.match(seen.narrator, /Sent by the gods this hour[^\n]*\n[^]*A stranger knocks at the door\./);
+  assert.deepEqual(hour.tick.detail.gods, { events: ['A stranger knocks at the door.'], whispers: { Tom: 'She is hiding something.' } });
+  assert.match(hour.state.characters.Tom.memories.at(-1), /A thought came to me, from nowhere: She is hiding something\./);
+  assert.ok(salienceOf(hour.tick.detail) >= 3, 'what the gods send counts');
+  assert.deepEqual(voicesOf(hour.tick.detail), { Tom: { say: 'Did you hear that?' } }, 'everyone hears what is said aloud');
+  assert.equal(voicesOf(hour.tick.detail, { admin: true }).Tom.whisper, 'She is hiding something.');
+
+  // At night nobody is awake, but a god's event still wakes the narrator; a sleeping mind hears nothing.
+  const night = initialState(bible);
+  for (const c of Object.values(night.characters)) c.status = 'asleep';
+  script = ({ kind }) => {
+    assert.notEqual(kind, 'decision');
+    return { headline: 'Thunder', prose: 'A storm breaks over the rock.', effects: [], witnessed: [], moment: NO_MOMENT };
+  };
+  const late = await runHour({ minds, bible, state: night, tick: 16, recent: [], random: randomFrom(5), events: ['A storm breaks.'], whispers: { Tom: 'Wake up.' } });
+  assert.equal(late.tick.headline, 'Thunder');
+  assert.deepEqual(late.tick.detail.gods.whispers, {}, 'asleep: the whisper waits');
 });
 
 test('when a mind declines, that character just does nothing; when the narrator fails, the hour is not lost', async () => {
