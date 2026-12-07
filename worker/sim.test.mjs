@@ -116,6 +116,34 @@ test('people eat along the way when very hungry and carrying food; without food 
   assert.deepEqual(eatAlongTheWay(initialState(tinyBible()), tinyBible(), []), [], 'no hunger in this world');
 });
 
+test('sleep heals when not hungry; the narrator hears what the rules refused; placeholder notes are ignored', async () => {
+  const bible = tinyBible(['hunger']);
+  const state = initialState(bible);
+  state.characters.Ada.status = 'asleep';
+  state.characters.Ada.needs.health = 80;
+  state.characters.Tom.status = 'asleep';
+  state.characters.Tom.needs = { hunger: 85, health: 80 };
+  passHour(state, 20);
+  assert.equal(state.characters.Ada.needs.health, 82, 'rested and fed: heals');
+  assert.equal(state.characters.Tom.needs.health, 78, 'hungry: no healing, and hunger hurts');
+
+  const minds = claudeMinds({ apiKey: 'test', baseURL: fake.url });
+  let narratorSaw = '';
+  script = ({ kind, prompt }) => {
+    if (kind === 'decision') return { thought: '.', intention: 'Eat.', say: '', mood: 'hungry' };
+    narratorSaw = prompt;
+    return { headline: 'Supper', prose: 'Tom eats bread he does not have.', effects: [{ type: 'use', character: 'Tom', target: '', key: 'bread', amount: 1, text: '' }], witnessed: [], moment: NO_MOMENT };
+  };
+  const first = await runHour({ minds, bible, state: initialState(bible), tick: 1, recent: [], random: randomFrom(2) });
+  assert.deepEqual(first.state.refused, ['use Tom bread: Tom has no bread']);
+  await runHour({ minds, bible, state: first.state, tick: 2, recent: [], random: randomFrom(2) });
+  assert.match(narratorSaw, /## Refused by the rules last hour[^\n]*\n- use Tom bread: Tom has no bread/);
+
+  const story = storySoFar([{ day: 1, title: 'One', text: 'First paragraph.\n\nSecond.', memo: 'x' }, { day: 2, title: 'Two', text: 'T', memo: 'x' }, { day: 3, title: 'Three', text: 'T', memo: 'x' }]);
+  assert.match(story, /## Day 1: One\nFirst paragraph\./, 'a placeholder note falls back to the entry');
+  assert.doesNotMatch(story, /Your notes: x/);
+});
+
 test('the hour passes: hunger, starving, sleep at 23, waking at 6, countdowns at midnight, death', () => {
   const s = initialState(tinyBible(['hunger']));
   s.characters.Tom.needs.hunger = 99;
@@ -335,13 +363,13 @@ test('the chronicle: the narrator writes each day up as a blog post', async () =
 });
 
 test('memory: the narrator rereads the story so far, the last days in full and earlier ones by its notes', () => {
-  const days = Array.from({ length: 5 }, (_, i) => ({ day: i + 1, title: `T${i + 1}`, text: `Long entry ${i + 1}.\n\nMore.`, memo: i === 0 ? '' : `Notes ${i + 1}.` }));
+  const days = Array.from({ length: 5 }, (_, i) => ({ day: i + 1, title: `T${i + 1}`, text: `Long entry ${i + 1}.\n\nMore.`, memo: i === 0 ? '' : `Notes ${i + 1}: who knows what, and what is left open.` }));
   const story = storySoFar(days);
   assert.equal(storySoFar([]), '');
   assert.match(story, /## Day 1: T1\nLong entry 1\./, 'an old day without notes: the start of its entry');
-  assert.match(story, /## Day 2: T2\nNotes 2\./);
+  assert.match(story, /## Day 2: T2\nNotes 2: who knows/);
   assert.doesNotMatch(story, /Long entry 2/, 'old days are not repeated in full');
-  for (let d = 6 - FULL_DAYS; d <= 5; d++) assert.match(story, new RegExp(`## Day ${d}: T${d}\nLong entry ${d}\.\n\nMore\.\nYour notes: Notes ${d}\.`));
+  for (let d = 6 - FULL_DAYS; d <= 5; d++) assert.match(story, new RegExp(`## Day ${d}: T${d}\nLong entry ${d}\.\n\nMore\.\nYour notes: Notes ${d}: who knows`));
   const [rules, part] = narratorSystem(tinyBible(), story);
   assert.match(rules, /Secret:/);
   assert.equal(part, story);

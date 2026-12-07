@@ -97,10 +97,11 @@ const Narration = z.object({
   }),
 });
 
+// The notes come first: asked for after a long entry, they sometimes came back as a placeholder ("x").
 const Chronicle = z.object({
+  memo: z.string().describe('Your private notes on the day, never published: 2 to 4 full sentences (who knows what, debts, alliances, grudges, open threads). Never a placeholder.'),
   title: z.string(),
   text: z.string().describe('The day as a short blog post: 2 to 5 paragraphs'),
-  memo: z.string().describe('Private notes for yourself, never published: 2 to 4 sentences'),
 });
 
 const Life = z.object({

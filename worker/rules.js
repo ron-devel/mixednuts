@@ -320,6 +320,8 @@ export function passHour(state, nextTick) {
     if (n.hunger >= 100) n.health -= 5;
     else if (n.hunger >= 80) n.health -= 2;
     if (n.energy <= 0) n.health -= 1;
+    // Sleep heals, when not hungry: slowly (a night gives back about 14).
+    if (asleep && 'health' in n && !(n.hunger >= 70) && !(n.energy <= 10)) n.health += 2;
     if ('health' in n) n.health = clamp(n.health, 0, 100);
     if (n.health <= 0) {
       c.status = 'dead';

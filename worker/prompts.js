@@ -152,7 +152,7 @@ Write:
   - move: character goes to target (a place).
   - give: character gives amount of key (a resource) to target (a character). A theft is a give from the victim to the thief.
   - take: character takes amount of key from the common stores.
-  - use: character uses up amount of key they carry (eating, burning, taking medicine).
+  - use: character uses up amount of key they carry (eating, burning, taking medicine). Someone who carries none must get it first in the same hour (take from the common stores, or be given it), or the rules refuse.
   - world: the common stores of key change by amount (a catch of fish +6, a storm spoils food -4); text says why.
   - countdown: the countdown named key gains amount days (a delay +2, a deadline brought forward -1); text says why.
   - need: character's key (one of the needs this world tracks, if any) changes by amount (an injury: health -15); text says why.
@@ -167,6 +167,9 @@ Sometimes the world's owner, like a minor god, sends an event ("Sent by the gods
 
 Effects must match the prose. Only use names exactly as they are written in the world.`;
 
+/** The narrator's notes on a day, or '' when there are none worth rereading (too short: a placeholder). */
+export const usefulMemo = (memo) => (String(memo ?? '').trim().length >= 40 ? String(memo).trim() : '');
+
 /** The narrator's system: the rules and the world, then the story so far (which changes once a world day). */
 export const narratorSystem = (bible, story = '') => [`${NARRATOR_SYSTEM}\n\n${bibleText(bible)}`, story];
 
@@ -180,9 +183,10 @@ export function storySoFar(chronicle) {
   const left = chronicle.length - days.length;
   const lines = days.map((d, i) => {
     const full = i >= days.length - FULL_DAYS;
-    const notes = d.memo ? `\nYour notes: ${d.memo}` : '';
+    const memo = usefulMemo(d.memo);
+    const notes = memo ? `\nYour notes: ${memo}` : '';
     if (full) return `## Day ${d.day}: ${d.title}\n${d.text}${notes}`;
-    return `## Day ${d.day}: ${d.title}\n${d.memo || `${String(d.text).split(/\n\s*\n/)[0].slice(0, 400)}`}`;
+    return `## Day ${d.day}: ${d.title}\n${memo || `${String(d.text).split(/\n\s*\n/)[0].slice(0, 400)}`}`;
   });
   return `# The story so far\nYour chronicle of the days before this one${left ? ` (the first ${left} days are left out)` : ''}, with your private notes. Keep the story consistent with it.\n\n${lines.join('\n\n')}`;
 }
@@ -210,6 +214,7 @@ export function narratorPrompt({ state, tick, recent, decisions, worldRoll, note
     `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${countdowns}`,
     `## People\n${people}`,
     notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
+    state.refused?.length ? `## Refused by the rules last hour (don't repeat these: names as written, and only what people carry)\n${state.refused.map((r) => `- ${r}`).join('\n')}` : '',
     events.length ? `## Sent by the gods this hour (make these happen)\n${events.map((e) => `- ${e}`).join('\n')}` : '',
     `## What each awake character tries this hour\n${minds}`,
     `## Dice for the world itself this hour: ${worldRoll}/20`,
@@ -226,7 +231,7 @@ export const chronicleSystem = (bible, story = '') => [`You are the narrator of 
 
 Write it as a storyteller looking back on the day: what changed, who gained and who lost, what is brewing. Concrete, vivid, a little wry. Keep the secrets the characters still keep: hint, don't reveal. 2 to 5 short paragraphs, and a title that makes people want to read it.
 
-Then, for yourself only (never published), a memo: 2 to 4 plain sentences on what the day changed for the story: who knows which secret now, debts, alliances and grudges, threads left open. You will reread it on later days instead of the whole entry.
+First, for yourself only (never published), a memo: 2 to 4 plain sentences on what the day changed for the story: who knows which secret now, debts, alliances and grudges, threads left open. You will reread it on later days instead of the whole entry, so write it properly, never a placeholder. Then the title and the entry.
 
 ${bibleText(bible)}`, story];
 

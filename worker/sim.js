@@ -57,6 +57,8 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
   }
   const { applied, rejected } = applyEffects(next, bible, told.effects);
   applied.push(...eatAlongTheWay(next, bible, applied));
+  // The narrator hears next hour what the rules refused, so it doesn't keep making the same mistake.
+  next.refused = rejected.slice(0, 6).map((r) => `${[r.effect.type, r.effect.character, r.effect.target && `→ ${r.effect.target}`, r.effect.key].filter(Boolean).join(' ')}: ${r.why}`);
   const moment = momentOf(told.moment, momentsLeft, next);
   remember(next, told.witnessed, clockAt(tick).label);
   // A whisper reached whoever decided this hour; they keep it as their own thought.

@@ -49,6 +49,8 @@ Intentions are private, outcomes are shared, so secrets, lies and misunderstandi
 ## Pressure: needs, resources, drives and goals
 
 - **Routine is automatic:** someone awake and very hungry who carries food eats one along the way (whatever else they do that hour); hunger is drama only for those without food.
+- **Healing:** sleep gives back 2 health an hour unless very hungry or exhausted.
+- **The narrator learns from the rules:** it is told what the rules refused last hour.
 - **No loops:** each character sees their last four tries; they're told to change tack when something isn't working, and the narrator to bring a standoff to a head.
 
 A model left alone tends to be polite: conflicts soften, everyone gets along, things drift. Pressure written into the world keeps it moving, and gives the viewer something to show.
