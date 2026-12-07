@@ -219,7 +219,9 @@ function render(view) {
   $('title').textContent = bible.title;
   $('premise').textContent = bible.premise;
   $('setting').textContent = [bible.setting, bible.tone].filter(Boolean).join(' ');
-  $('places').replaceChildren(...bible.places.map((p) => el('li', `${p.name}: ${p.description}`)));
+  $('plan-box').hidden = !bible.map;
+  $('plan').textContent = bible.map ?? '';
+  $('places').replaceChildren(...bible.places.map((p, i) => el('li', `${bible.map ? `${String.fromCharCode(65 + i)} · ` : ''}${p.name}: ${p.description}`)));
   const placePictures = bible.places.filter((p) => view.pictures?.place?.[p.name]);
   $('place-pictures').replaceChildren(
     ...placePictures.map((p) => {
@@ -870,7 +872,9 @@ async function admin(action, body = {}) {
         ? 'No tick (see the flight recorder).'
         : action === 'paint' || action === 'repaint'
           ? `Painted ${result.painted} picture${result.painted === 1 ? '' : 's'}${result.status.picturesMissing ? `, ${result.status.picturesMissing} to go (${action === 'repaint' ? 'press Paint' : 'press again'}, or they come with the next hours)` : ''}.`
-          : action === 'seed' && result.seeding
+          : action === 'map'
+            ? 'A new map is drawn: see the 3D view, and The world.'
+            : action === 'seed' && result.seeding
             ? 'Opus is writing the world. It replaces this one when it is ready, in a few minutes.'
             : action === 'intervene' && !result.tick
               ? 'Sent.'

@@ -6,7 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { costOf } from './cost.js';
-import { BIBLE_SYSTEM, biblePrompt, characterSystem, chroniclePrompt, chronicleSystem, lifePrompt, narratorPrompt, narratorSystem, perceptionPrompt, SUMMARY_SYSTEM, summaryPrompt } from './prompts.js';
+import { BIBLE_SYSTEM, MAP_SYSTEM, biblePrompt, mapPrompt, characterSystem, chroniclePrompt, chronicleSystem, lifePrompt, narratorPrompt, narratorSystem, perceptionPrompt, SUMMARY_SYSTEM, summaryPrompt } from './prompts.js';
 import { ASPECTS, EFFECT_TYPES, NEEDS } from './rules.js';
 
 /** Opus writes the bible once per world (people, motives, secrets: everything else grows from it). */
@@ -22,6 +22,7 @@ const Bible = z.object({
   gameMasterStyle: z.string().describe('How the narrator should run this world: how gentle or harsh, how often to stir things up'),
   artStyle: z.string().describe('One art direction for every picture of this world: medium, palette, light, era'),
   places: z.array(z.object({ name: z.string(), description: z.string() })),
+  map: z.string().describe('The plan of the world in text: lines of letters (A for the first place, B the second...), dots, tildes and spaces'),
   needs: z.array(z.enum(NEEDS)).describe('Bodily needs to track; empty unless survival is central'),
   resources: z.array(
     z.object({
@@ -103,6 +104,10 @@ const Life = z.object({
   life: z.string().describe('Your life so far, in the first person: 4 to 8 sentences'),
 });
 
+const WorldMap = z.object({
+  map: z.string().describe('The plan of the world in text: lines of letters, dots, tildes and spaces, nothing else'),
+});
+
 // Built once: turning a schema into the API's format takes CPU time, and a Worker's tick has little.
 const FORMATS = {
   bible: betaZodOutputFormat(Bible),
@@ -111,6 +116,7 @@ const FORMATS = {
   chronicle: betaZodOutputFormat(Chronicle),
   life: betaZodOutputFormat(Life),
   summaries: betaZodOutputFormat(Summaries),
+  map: betaZodOutputFormat(WorldMap),
 };
 
 /**
@@ -174,6 +180,17 @@ export function claudeMinds({ apiKey, baseURL }) {
         effort: 'high',
         maxTokens: 32000,
         timeoutMs: 600_000,
+      }),
+    // A map for a world without one (or whose map couldn't be read): the bible's author again, a small call.
+    drawMap: ({ bible, problems, previous }) =>
+      call(client, {
+        purpose: 'map',
+        model: BIBLE_MODEL,
+        system: MAP_SYSTEM,
+        prompt: mapPrompt({ bible, problems, previous }),
+        format: FORMATS.map,
+        effort: 'medium',
+        maxTokens: 8000,
       }),
     decide: ({ bible, state, name, tick, whisper }) =>
       call(client, {

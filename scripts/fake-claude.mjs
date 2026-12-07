@@ -16,6 +16,7 @@ const kindOf = (request) => {
   if ('text' in props && 'title' in props) return 'chronicle';
   if ('life' in props) return 'life';
   if ('summaries' in props) return 'summaries';
+  if ('map' in props) return 'map';
   return 'unknown';
 };
 
@@ -102,6 +103,10 @@ export async function defaultResponder({ kind, prompt, name }) {
   }
   if (kind === 'summaries') {
     return { summaries: [...prompt.matchAll(/^## Hour (\d+), .*?\): (.*)$/gm)].map((m) => ({ n: Number(m[1]), summary: `In short: ${m[2]}.` })) };
+  }
+  if (kind === 'map') {
+    const { PLACEHOLDER_MAP } = await import('../worker/placeholder.js');
+    return { map: PLACEHOLDER_MAP };
   }
   return { error: 400, message: `The fake Claude doesn't know this kind of request (${kind})` };
 }

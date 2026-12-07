@@ -9,6 +9,22 @@ const PLACES = ['the harbour', 'the square', 'the inn', 'the lighthouse path'];
 const DRIVES = ['ambition', 'faith', 'fear', 'desire', 'pride'];
 const WEATHER = ['A thin rain drifts in.', 'The wind turns.', 'The light goes gold and long.', 'Fog rolls up from the water.', 'It is very still.'];
 
+/** The placeholder village from above (see src/sim/plan.js): harbour, square, inn, and the lighthouse path out on its own. */
+export const PLACEHOLDER_MAP = `~~~~~~~~~~~~~~~~~~~~~~
+AAAAAA~~~~~~~~~~~~~~~~
+AAAAAA.....BBBBB
+AAAAAA     BBBBB....CCC
+   .       BBBBB    CCC
+   .         .
+   .         .
+   ...........
+        .
+        .
+        ......
+             .
+             DD
+             DD`;
+
 /** A small made-up bible from the seed: bread is short, and the supply boat is two days out. */
 export function placeholderBible(seed) {
   const r = randomFrom(hashText(seed));
@@ -21,6 +37,7 @@ export function placeholderBible(seed) {
     gameMasterStyle: 'Fair, by the dice.',
     artStyle: 'Muted watercolour, cold winter light, northern fishing village, around 1900.',
     places: PLACES.map((name) => ({ name, description: 'Where people pass by and notice things.' })),
+    map: PLACEHOLDER_MAP,
     needs: ['hunger'],
     resources: [
       { name: 'bread', unit: 'loaf', description: 'Baked once a day, never enough.', worldStock: 8, relieves: 'hunger', perUnit: 30 },
@@ -207,6 +224,7 @@ export function placeholderMinds() {
   return {
     kind: 'placeholder',
     writeBible: async (seed) => free('bible', placeholderBible(seed)),
+    drawMap: async () => free('map', { map: PLACEHOLDER_MAP }),
     decide: async (hour) => free(`mind of ${hour.name}`, placeholderDecision(hour)),
     narrate: async (hour) => free('narrator', placeholderNarration(hour)),
     writeChronicle: async ({ day, ticks }) =>

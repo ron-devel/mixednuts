@@ -1363,3 +1363,7 @@ button.link {
     flex: 0 0 auto;
   }
 }
+
+/* The world's map as text. */
+.plan { margin: 1rem 0; }
+.plan pre { margin: 0 0 0.4rem; padding: 0.8rem 1rem; overflow-x: auto; font: 0.8rem/1.05 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.25em; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; }

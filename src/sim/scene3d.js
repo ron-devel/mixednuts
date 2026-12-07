@@ -6,11 +6,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { bearingOf, buildFigure, pose, tint } from './figure.js';
+import { readPlan, routeOn } from './plan.js';
 
 /** A walk takes longer the further it goes, but never so long that playing the timeline outruns it. */
-const walkMs = (distance) => clamp(700 + distance * 110, 900, 3200);
+const walkMs = (distance) => clamp(700 + distance * 110, 900, 7000);
 const STRIDE = 0.62; // ground covered per step
 const GROUND = 0.5; // a platform's top
+const CELL = 3; // one character of the map, on the ground
 const PLATFORM = 3.2; // a place's radius
 const pictureUrl = (id) => `/api/world/pictures/${id}`;
 const hash = (text) => [...text].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
@@ -142,62 +144,181 @@ export function createScene(container, { onPick, onPlace } = {}) {
   let placesKey = '';
   let light = { day: 1, target: 1 };
 
-  /** The places on a ring, each a platform with its picture behind it and a lamp for the night. */
-  function buildPlaces(view) {
-    placesGroup.clear();
-    places.clear();
-    const list = [...view.bible.places.map((p) => p.name)];
-    if (Object.values(view.state.characters).some((c) => !list.includes(c.location))) list.push('Elsewhere');
+  const PATH = '#d8c9a3';
+  let plan = null; // the bible's map, when it has one that can be read
+  const cellPos = (x, y) => new THREE.Vector3((x - (plan.cols - 1) / 2) * CELL, 0, (y - (plan.rows - 1) / 2) * CELL);
+  const cellAt = (v) => [Math.round(v.x / CELL + (plan.cols - 1) / 2), Math.round(v.z / CELL + (plan.rows - 1) / 2)];
+
+  /** A place's picture on a board, its name above it, and a lamp for the night. */
+  function furnish(group, name, view, colour, { width = 6.4, at, turn = 0, lampAt = new THREE.Vector3(0, 3, 0), sign = 0.9 }) {
+    const pictureId = view.pictures?.place?.[name];
+    const height = (width * 9) / 16;
+    const board = new THREE.Mesh(
+      new THREE.PlaneGeometry(width, height),
+      new THREE.MeshStandardMaterial({ color: pictureId ? '#ffffff' : colour.clone().multiplyScalar(0.8), roughness: 0.8, side: THREE.DoubleSide }),
+    );
+    if (pictureId) {
+      new THREE.TextureLoader().load(pictureUrl(pictureId), (texture) => {
+        texture.colorSpace = THREE.SRGBColorSpace;
+        board.material.map = texture;
+        board.material.needsUpdate = true;
+      });
+    }
+    board.position.set(at.x, height / 2 + 0.8, at.z);
+    board.rotation.y = turn;
+    board.userData.place = name;
+    board.castShadow = true;
+    board.material.transparent = true;
+    const label = labelSprite(name, sign);
+    label.position.set(at.x, height + 0.9 + sign * 0.7, at.z);
+    const lamp = new THREE.PointLight('#ffc27a', 0, 12, 1.6);
+    lamp.position.copy(lampAt);
+    group.add(board, label, lamp);
+    return { board, lamp };
+  }
+
+  /** A round platform facing the middle of the world (every place on the ring, and "Elsewhere" beside a map). */
+  function roundPlace(name, centre, view) {
+    const group = new THREE.Group();
+    group.position.copy(centre);
+    group.lookAt(0, 0, 0); // +z faces the middle: the picture stands behind, on the outside
+    const colour = new THREE.Color().setHSL((hash(name) % 360) / 360, 0.28, 0.62);
+    const platform = new THREE.Mesh(new THREE.CylinderGeometry(PLATFORM, PLATFORM + 0.25, GROUND, 48), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }));
+    platform.position.y = GROUND / 2;
+    platform.userData.place = name;
+    platform.receiveShadow = true;
+    platform.castShadow = true;
+    group.add(platform);
+    const { board, lamp } = furnish(group, name, view, colour, { at: new THREE.Vector3(0, 0, -PLATFORM - 0.2) });
+    placesGroup.add(group);
+    places.set(name, { group, centre, lamp, board, facing: centre.clone().negate().normalize(), reach: PLATFORM, round: true, zoom: 11 });
+  }
+
+  function frameWorld(radius, position = new THREE.Vector3(0, radius * 1.6 + 6, radius * 2 + 8)) {
+    controls.target.set(0, 0, 0);
+    camera.position.copy(position);
+    controls.maxDistance = Math.max(90, radius * 5);
+    scene.fog.far = Math.max(140, radius * 8);
+    scene.fog.near = scene.fog.far * 0.45;
+    ground.scale.setScalar(Math.max(1, radius / 30));
+    const shade = Math.max(40, radius * 1.5);
+    Object.assign(sun.shadow.camera, { left: -shade, right: shade, top: shade, bottom: -shade });
+    sun.shadow.camera.updateProjectionMatrix();
+    home = { position: camera.position.clone(), target: new THREE.Vector3() };
+    worldRadius = radius;
+    fly = null;
+  }
+
+  /** The places on a ring, for a world without a map. */
+  function buildRing(view, list) {
     const radius = Math.max(9, (list.length * (PLATFORM * 2 + 2.6)) / (2 * Math.PI));
-    const path = new THREE.Mesh(new THREE.RingGeometry(radius - 0.45, radius + 0.45, 96), new THREE.MeshStandardMaterial({ color: '#d8c9a3', roughness: 1 }));
+    const path = new THREE.Mesh(new THREE.RingGeometry(radius - 0.45, radius + 0.45, 96), new THREE.MeshStandardMaterial({ color: PATH, roughness: 1 }));
     path.rotation.x = -Math.PI / 2;
     path.position.y = 0.01;
     path.receiveShadow = true;
     placesGroup.add(path);
     list.forEach((name, i) => {
       const angle = (i / list.length) * Math.PI * 2 - Math.PI / 2;
-      const centre = new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
-      const group = new THREE.Group();
-      group.position.copy(centre);
-      group.lookAt(0, 0, 0); // +z faces the middle: the picture stands behind, on the outside
-      const colour = new THREE.Color().setHSL((hash(name) % 360) / 360, 0.28, 0.62);
-      const platform = new THREE.Mesh(new THREE.CylinderGeometry(PLATFORM, PLATFORM + 0.25, 0.5, 48), new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 }));
-      platform.position.y = 0.25;
-      platform.userData.place = name;
-      platform.receiveShadow = true;
-      platform.castShadow = true;
-      group.add(platform);
-      const pictureId = view.pictures?.place?.[name];
-      const board = new THREE.Mesh(
-        new THREE.PlaneGeometry(6.4, 3.6),
-        new THREE.MeshStandardMaterial({ color: pictureId ? '#ffffff' : colour.clone().multiplyScalar(0.8), roughness: 0.8, side: THREE.DoubleSide }),
-      );
-      if (pictureId) {
-        new THREE.TextureLoader().load(pictureUrl(pictureId), (texture) => {
-          texture.colorSpace = THREE.SRGBColorSpace;
-          board.material.map = texture;
-          board.material.needsUpdate = true;
-        });
-      }
-      board.position.set(0, 2.6, -PLATFORM - 0.2);
-      board.userData.place = name;
-      board.castShadow = true;
-      board.material.transparent = true;
-      group.add(board);
-      const label = labelSprite(name, 0.9);
-      label.position.set(0, 5.1, -PLATFORM - 0.2);
-      group.add(label);
-      const lamp = new THREE.PointLight('#ffc27a', 0, 12, 1.6);
-      lamp.position.set(0, 3, 0);
-      group.add(lamp);
-      placesGroup.add(group);
-      places.set(name, { group, centre, lamp, board, facing: centre.clone().negate().normalize() });
+      roundPlace(name, new THREE.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius), view);
     });
-    controls.target.set(0, 0, 0);
-    camera.position.set(0, radius * 1.6 + 6, radius * 2 + 8);
-    home = { position: camera.position.clone(), target: new THREE.Vector3() };
-    worldRadius = radius;
-    fly = null;
+    frameWorld(radius);
+  }
+
+  /** The world from the bible's map: a floor per place in the shape drawn, paths and water between them. */
+  function buildPlan(view, list) {
+    const tiles = (kind, colour, height, y, roughness) => {
+      const cells = [];
+      for (let cy = 0; cy < plan.rows; cy++) for (let cx = 0; cx < plan.cols; cx++) if (plan.at(cx, cy) === kind) cells.push([cx, cy]);
+      if (!cells.length) return;
+      const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(CELL, height, CELL), new THREE.MeshStandardMaterial({ color: colour, roughness }), cells.length);
+      const m = new THREE.Matrix4();
+      cells.forEach(([cx, cy], i) => mesh.setMatrixAt(i, m.setPosition(cellPos(cx, cy).setY(y))));
+      mesh.receiveShadow = true;
+      placesGroup.add(mesh);
+    };
+    tiles('.', PATH, 0.1, 0.05, 1);
+    tiles('~', '#4f86a8', 0.06, 0.03, 0.25);
+
+    const SIDES = [
+      { out: [0, -1], turn: 0 }, // the far edge (north on the map): the picture faces south
+      { out: [0, 1], turn: Math.PI },
+      { out: [-1, 0], turn: Math.PI / 2 },
+      { out: [1, 0], turn: -Math.PI / 2 },
+    ];
+    // The whole map in view, from the south and above; names of places large enough to read from there.
+    const span = { x: plan.cols * CELL, z: plan.rows * CELL };
+    const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const distance = Math.max(span.x / 2 / (half * camera.aspect), (span.z * 0.8) / 2 / half) * 1.12 + span.z * 0.3;
+    const sign = 0.9 * clamp(distance / 30, 1, 3);
+    for (const name of list) {
+      const p = plan.places[name];
+      if (!p) continue;
+      const centre = cellPos(...p.mid);
+      const group = new THREE.Group();
+      const colour = new THREE.Color().setHSL((hash(name) % 360) / 360, 0.28, 0.62);
+      const floor = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.9 });
+      const tile = new THREE.BoxGeometry(CELL, GROUND, CELL);
+      for (const [cx, cy] of p.cells) {
+        const mesh = new THREE.Mesh(tile, floor);
+        mesh.position.copy(cellPos(cx, cy).setY(GROUND / 2));
+        mesh.userData.place = name;
+        mesh.receiveShadow = true;
+        mesh.castShadow = true;
+        group.add(mesh);
+      }
+      // The picture stands on the edge with the most nothing behind it, by preference the one facing outwards.
+      const wide = p.x1 - p.x0 + 1;
+      const deep = p.y1 - p.y0 + 1;
+      const outward = centre.clone().setY(0).normalize();
+      const side = SIDES.map((s) => {
+        const along = s.out[0] ? deep : wide;
+        let free = 0;
+        for (let i = 0; i < along; i++) {
+          const cx = s.out[0] ? (s.out[0] < 0 ? p.x0 - 1 : p.x1 + 1) : p.x0 + i;
+          const cy = s.out[1] ? (s.out[1] < 0 ? p.y0 - 1 : p.y1 + 1) : p.y0 + i;
+          if (!plan.walkable(cx, cy)) free++;
+        }
+        return { ...s, along, score: (free / along) * 2 + outward.x * s.out[0] + outward.z * s.out[1] };
+      }).sort((a, b) => b.score - a.score)[0];
+      const box = { x: ((p.x0 + p.x1) / 2 - (plan.cols - 1) / 2) * CELL, z: ((p.y0 + p.y1) / 2 - (plan.rows - 1) / 2) * CELL };
+      const at = new THREE.Vector3(box.x + side.out[0] * ((wide * CELL) / 2 + 0.15), 0, box.z + side.out[1] * ((deep * CELL) / 2 + 0.15));
+      const { board, lamp } = furnish(group, name, view, colour, { width: clamp(side.along * CELL, 4.2, 7.5), at, turn: side.turn, lampAt: centre.clone().setY(3), sign });
+      placesGroup.add(group);
+      const reach = (Math.min(wide, deep) * CELL) / 2;
+      places.set(name, { group, centre, lamp, board, facing: new THREE.Vector3(-side.out[0], 0, -side.out[1]), reach, zoom: clamp(Math.max(wide, deep) * CELL * 1.25, 9, 22) });
+    }
+    const radius = (Math.hypot(plan.cols, plan.rows) * CELL) / 2;
+    // People the map has no place for wait on a platform of their own, off its corner.
+    if (list.includes('Elsewhere')) roundPlace('Elsewhere', cellPos(-2, plan.rows + 1), view);
+    frameWorld(radius * 0.62, new THREE.Vector3(0, distance * 0.66, distance * 0.75));
+  }
+
+  function buildPlaces(view) {
+    placesGroup.clear();
+    places.clear();
+    const list = [...view.bible.places.map((p) => p.name)];
+    if (Object.values(view.state.characters).some((c) => !list.includes(c.location))) list.push('Elsewhere');
+    plan = readPlan(view.bible.map, view.bible.places.map((p) => p.name));
+    if (!plan.ok) plan = null;
+    if (plan) buildPlan(view, list);
+    else buildRing(view, list);
+  }
+
+  /** How high the floor is at a spot: a place's floor, a path, or the bare ground. */
+  function floorAt(v) {
+    for (const place of places.values()) if (place.round && Math.hypot(v.x - place.centre.x, v.z - place.centre.z) < PLATFORM + 0.1) return GROUND;
+    if (!plan) return 0;
+    const c = plan.at(...cellAt(v));
+    return c === '.' ? 0.1 : c && c !== '~' ? GROUND : 0;
+  }
+
+  /** The way from one spot to another: along the map's floors and paths when there is a map and a way. */
+  function wayBetween(from, to) {
+    const cells = plan ? routeOn(plan, cellAt(from), cellAt(to)) : null;
+    const points = cells && cells.length > 2 ? [from, ...cells.slice(1, -1).map(([x, y]) => cellPos(x, y)), to] : [from, to];
+    const lengths = [0];
+    for (let i = 1; i < points.length; i++) lengths.push(lengths[i - 1] + Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z));
+    return { points, lengths, distance: lengths.at(-1) };
   }
 
   function pawnFor(name, view) {
@@ -230,9 +351,10 @@ export function createScene(container, { onPick, onPlace } = {}) {
     for (const [place, names] of Object.entries(byPlace)) {
       const centre = places.get(place)?.centre ?? new THREE.Vector3();
       names.forEach((name, i) => {
-        const r = names.length === 1 ? 0 : Math.min(2.2, 0.9 + names.length * 0.2);
+        const room = (places.get(place)?.reach ?? PLATFORM) - 0.7;
+        const r = names.length === 1 ? 0 : clamp(0.9 + names.length * 0.2, 0.5, Math.max(0.5, Math.min(2.2, room)));
         const a = (i / names.length) * Math.PI * 2;
-        result[name] = new THREE.Vector3(centre.x + Math.cos(a) * r, 0.5, centre.z + Math.sin(a) * r);
+        result[name] = new THREE.Vector3(centre.x + Math.cos(a) * r, 0, centre.z + Math.sin(a) * r);
       });
     }
     return result;
@@ -243,7 +365,7 @@ export function createScene(container, { onPick, onPlace } = {}) {
    * names of those who said something in the hour shown.
    */
   function update(view, { hour = 12, glide = true, speaking = [] } = {}) {
-    const key = JSON.stringify([view.bible.places.map((p) => p.name), view.pictures?.place ?? {}]);
+    const key = JSON.stringify([view.bible.places.map((p) => p.name), view.pictures?.place ?? {}, view.bible.map ?? '']);
     if (key !== placesKey) {
       buildPlaces(view);
       placesKey = key;
@@ -269,13 +391,17 @@ export function createScene(container, { onPick, onPlace } = {}) {
         pawns.set(name, pawn);
         pawn.group.position.copy(where[name]);
         pawn.from = pawn.to = where[name].clone();
+        pawn.way = wayBetween(pawn.from, pawn.to);
+        pawn.y = floorAt(pawn.to);
       }
       const target = where[name];
       if (!pawn.to.equals(target)) {
-        pawn.from = glide ? pawn.group.position.clone() : target.clone();
+        pawn.from = (glide ? pawn.group.position.clone() : target.clone()).setY(0);
+        if (!glide) pawn.y = floorAt(target);
         pawn.to = target.clone();
         pawn.start = now;
-        pawn.ms = walkMs(pawn.from.distanceTo(pawn.to));
+        pawn.way = wayBetween(pawn.from, pawn.to);
+        pawn.ms = walkMs(pawn.way.distance);
       }
       // Standing with others, they face the middle of the group; alone, the middle of the world.
       const place = places.get(c.location);
@@ -323,16 +449,19 @@ export function createScene(container, { onPick, onPlace } = {}) {
     lastFrame = time;
     for (const pawn of pawns.values()) {
       const t = pawn.start ? clamp((time - pawn.start) / pawn.ms, 0, 1) : 1;
-      const e = ease(t);
-      const distance = pawn.from.distanceTo(pawn.to);
-      pawn.group.position.lerpVectors(pawn.from, pawn.to, e);
-      // Between two places they step down to the ground and up again.
-      const far = distance > PLATFORM;
-      const offPlatform = far ? clamp(Math.min(e, 1 - e) * distance - 0.4, 0, 1) : 0;
-      pawn.group.position.y = GROUND * (1 - offPlatform);
+      const { points, lengths, distance } = pawn.way;
+      // Along the way, a stretch at a time.
+      const gone = ease(t) * distance;
+      let i = 1;
+      while (i < points.length - 1 && lengths[i] < gone) i++;
+      const stretch = lengths[i] - lengths[i - 1];
+      pawn.group.position.lerpVectors(points[i - 1], points[i], stretch ? clamp((gone - lengths[i - 1]) / stretch, 0, 1) : 1);
+      // Up onto floors and down onto paths and the ground.
+      pawn.y += (floorAt(pawn.group.position) - pawn.y) * (1 - Math.exp(-dt * 10));
+      pawn.group.position.y = pawn.y;
       const walking = t < 1 && distance > 0.05 && !pawn.state.asleep && !pawn.state.dead;
-      const facing = walking ? Math.atan2(pawn.to.x - pawn.from.x, pawn.to.z - pawn.from.z) : pawn.facing;
-      pose(pawn.figure, { ...pawn.state, walking, stride: ((e * distance) / STRIDE) * Math.PI }, time / 1000, dt, facing);
+      const facing = walking && stretch ? Math.atan2(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z) : pawn.facing;
+      pose(pawn.figure, { ...pawn.state, walking, stride: (gone / STRIDE) * Math.PI }, time / 1000, dt, facing);
       const lying = pawn.figure.lying;
       pawn.label.position.y = (3.6 - 2.3 * lying) * pawn.figure.size;
       // Asleep: a "z z" drifting up, over and over.
@@ -379,7 +508,7 @@ export function createScene(container, { onPick, onPlace } = {}) {
   function zoomTo(name) {
     const place = places.get(name);
     if (!place) return;
-    flyTo(place.centre.clone().addScaledVector(place.facing, 11).setY(7.5), place.centre.clone().setY(1.5));
+    flyTo(place.centre.clone().addScaledVector(place.facing, place.zoom).setY(place.zoom * 0.68), place.centre.clone().setY(1.5));
   }
   renderer.domElement.addEventListener('pointerdown', (event) => (down = { x: event.clientX, y: event.clientY }));
   renderer.domElement.addEventListener('pointerup', (event) => {

@@ -12,6 +12,22 @@ export const STORY_DAYS = 60;
 
 // The world bible.
 
+/** How a world's map is drawn in text (read by src/sim/plan.js). */
+export const MAP_RULES = `The map is a rough plan of the world seen from above, drawn in plain text, at most 32 characters wide and 14 lines tall:
+- Every place is a block of its letter: A for the first place in the list of places, B for the second, and so on. Large places are large blocks (up to 7 wide and 4 tall), small or private ones 2 by 2 or less. One block per place.
+- A dot (.) is ground people walk on between places: a corridor, a deck, a path, a street. A tilde (~) is water. A space is nothing. Use no other characters, and no legend.
+- Give the world room. Places that are far apart, hidden or private in the story lie far from the others, at the end of a path of their own, so that going there takes a while and two people can be alone. Places that open into each other may touch. Don't line them up in a row or a ring unless the world is one.
+- Every place can be walked to from every other over letters and dots.
+For example, three places (A a harbour, B a square, C a hut on the cliff):
+~~~~~~~~
+AAAA~~~~
+AAAA....BBBBB
+   .    BBBBB
+   .
+   ......
+        .
+        CC`;
+
 export const BIBLE_SYSTEM = `You create small worlds for a simulation that runs on its own and is watched by people on a website. From a seed, write the world bible: the fixed facts the simulation relies on for as long as the world runs.
 
 Make it specific and alive, and build in pressure, so that stories happen on their own:
@@ -22,8 +38,11 @@ Make it specific and alive, and build in pressure, so that stories happen on the
 - 4 to 8 characters: 6 to 8 when the seed has factions, groups or a crowd to lead, fewer for an intimate story. Every character has a secret, a long-term goal that pulls against someone else's, a starting place, a few belongings, and their drives on a scale of 0 to 10.
 - A few bonds between characters (trust, affection, attraction, resentment or jealousy, from -10 to 10) with a reason: old loves, grudges, debts.
 - 0 to 2 countdowns in days, if the seed has a deadline (the ferry stops in 60 days).
+- A map (see below).
 - An art style for the world's pictures (portraits and places are painted from it): one line on medium, palette, light and era, chosen to fit the tone. And for every character, how they look: age, face, hair, build, clothes, nothing secret.
-Keep each description to one or two sentences. Use the exact same names everywhere.`;
+Keep each description to one or two sentences. Use the exact same names everywhere.
+
+${MAP_RULES}`;
 
 export const biblePrompt = (seed) => `The seed for this world:\n\n${seed}`;
 
@@ -226,6 +245,18 @@ export function narratorPrompt({ state, tick, recent, decisions, worldRoll, note
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+// A map for a world whose bible has none (worlds older than maps, or a map that couldn't be read).
+
+export const MAP_SYSTEM = `You draw the map of a small world that a simulation plays out and people watch on a website, where it is built in 3D from your drawing.
+
+${MAP_RULES}`;
+
+export function mapPrompt({ bible, problems = [], previous = '' }) {
+  const places = bible.places.map((p, i) => `${String.fromCharCode(65 + i)}. ${p.name}: ${p.description}`).join('\n');
+  const again = problems.length ? `\n\nYour last drawing had problems:\n${problems.map((x) => `- ${x}`).join('\n')}\n\nIt was:\n${previous}\n\nDraw it again without them.` : '';
+  return `# ${bible.title}\n${bible.premise}\n\n## Setting\n${bible.setting}\n\n## Places, with their letters\n${places}\n\nDraw the map.${again}`;
 }
 
 // Summaries of hours told before the narrator wrote them (worlds older than summaries), a few hours at a time.

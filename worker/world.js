@@ -15,6 +15,7 @@ import { changesOf, publicSnapshot, replayHour, salienceOf, snapshotOf, voicesOf
 const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown'];
 /** Older hours summarised per call. */
 const SUMMARY_BATCH = 15;
+import { readPlan } from '../src/sim/plan.js';
 import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
 
 /** Seconds between painting rounds while pictures are waiting (instead of waiting for the next hour). */
@@ -489,6 +490,62 @@ export class World extends DurableObject {
    * is tried once more; then their memories simply wait for the next day.
    */
   /**
+   * A world without a map it can use gets one drawn (worlds from before maps, or a bible whose map can't be
+   * read): one small call to the bible's author, and once more with the reader's complaints if the first drawing
+   * has any. Tried on two alarms at most; `force` (an admin asking) draws a new one whatever is there.
+   */
+  async ensureMap({ force = false } = {}) {
+    const bible = this.get('bible');
+    if (this.busy || !bible) return null;
+    const names = bible.places.map((p) => p.name);
+    if (!force && readPlan(bible.map, names).ok) return bible.map;
+    const tries = this.get('mapTries') ?? 0;
+    if (!force && tries >= 2) return null;
+    const minds = this.minds();
+    if (minds.kind === 'claude') {
+      const blocked = this.claudeBlocked();
+      if (blocked && force) throw new Error(`No map drawn: ${blocked}.`);
+      if (blocked) return null;
+    }
+    if (!force) this.set('mapTries', tries + 1);
+    let best = null;
+    let problems = [];
+    let previous = '';
+    for (let round = 0; round < 2; round++) {
+      const { record, result } = await minds.drawMap({ bible, problems, previous });
+      if (minds.kind === 'claude') this.recordCall(record, this.lastTick());
+      if (!result) {
+        this.event('error', `map not drawn: ${record.error ?? 'no answer'}`);
+        break;
+      }
+      const plan = readPlan(result.map, names);
+      if (plan.ok && (!best || !plan.problems.length)) best = { map: String(result.map), plan };
+      if (!plan.problems.length) break;
+      ({ problems } = plan);
+      previous = String(result.map);
+    }
+    // The world may have been replaced while the map was being drawn.
+    if (this.get('bible')?.title !== bible.title) return null;
+    if (!best) {
+      this.event('error', `no usable map: ${problems.join(' ') || 'nothing drawn'}`);
+      if (force) throw new Error(`No usable map came back: ${problems.join(' ') || 'nothing drawn'}`);
+      return null;
+    }
+    this.set('bible', { ...bible, map: best.map });
+    this.event('map', `drawn, ${best.plan.cols} by ${best.plan.rows}${best.plan.problems.length ? ` (${best.plan.problems.join(' ')})` : ''}`);
+    this.broadcast({ type: 'world' });
+    return best.map;
+  }
+
+  /** Draws the map again (by hand). */
+  async drawMapNow() {
+    this.count();
+    const map = await this.ensureMap({ force: true });
+    if (!map) throw new Error('The world is busy; try again in a moment.');
+    return { map, status: this.status() };
+  }
+
+  /**
    * Hours told before the narrator wrote summaries get one, a batch at a time (Haiku, a fraction of a cent):
    * nights need no call. An hour the summariser skips gets the first sentence of its prose instead.
    */
@@ -609,6 +666,7 @@ export class World extends DurableObject {
       await this.writeChronicle();
       await this.writeLives();
       await this.summarizeHours();
+      await this.ensureMap();
       this.backfillTimeline();
     } catch (error) {
       this.event('error', `tick failed: ${error?.message ?? error}`);
@@ -855,6 +913,7 @@ export class World extends DurableObject {
     this.set('livesDue', null);
     this.set('replay', null);
     this.set('seedError', null);
+    this.set('mapTries', 0);
     this.set('tickMinutes', minutes);
     this.set('status', 'running');
     this.set('createdAt', new Date().toISOString());

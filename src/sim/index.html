@@ -75,6 +75,10 @@
         <h2>The world</h2>
         <p id="setting"></p>
         <div id="place-pictures" class="place-pictures"></div>
+        <figure id="plan-box" class="plan" hidden>
+          <pre id="plan" aria-label="The world's map, drawn in text"></pre>
+          <figcaption class="small">The map as the world's author drew it; the 3D view is built from it. Letters are the places below, dots are paths, ~ is water.</figcaption>
+        </figure>
         <div class="cast">
           <div><h3>Places</h3><ul id="places"></ul></div>
           <div><h3>People</h3><ul id="people"></ul></div>
@@ -103,6 +107,7 @@
           <button data-action="resume">Resume</button>
           <button data-action="tick">Tick now</button>
           <button data-action="paint" title="Venice: paint missing portraits and places">Paint</button>
+          <button data-action="map" title="Claude draws the world's map again: the 3D view is built from it (a few cents)">Draw map</button>
           <button data-action="repaint" title="Venice: paint every portrait and place again, in today's style (about $0.06 each)">Repaint</button>
           <label>Every <input id="speed" type="number" min="1" max="1440" /> min</label>
           <button data-action="speed">Set</button>
