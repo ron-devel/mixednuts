@@ -16,7 +16,7 @@ window.SimViews = (() => {
       .join('')
       .slice(0, 2)
       .toUpperCase();
-  const pictureUrl = (id) => `/api/world/pictures/${id}`;
+  const pictureUrl = (id) => window.simPictureUrl(id); // from the world, or in a replay from the pack
 
   // The map.
 

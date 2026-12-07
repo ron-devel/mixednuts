@@ -17,6 +17,8 @@ const INTERVENTIONS = ['event', 'whisper', 'stores', 'countdown'];
 /** Older hours summarised per call. */
 const SUMMARY_BATCH = 15;
 import { readPlan } from '../src/sim/plan.js';
+import { zipWriter } from '../src/sim/zip.js';
+import { scrubEmails } from './scrub.js';
 import { DEFAULT_EDIT_MODEL, DEFAULT_IMAGE_MODEL, PARALLEL_PICTURES, failureOf, paint, paintMoment, picturesWanted } from './venice.js';
 
 /** Seconds between painting rounds while pictures are waiting (instead of waiting for the next hour). */
@@ -1114,20 +1116,135 @@ export class World extends DurableObject {
     return { painted, status: this.status() };
   }
 
-  /** Everything, for download: the flight recorder included. */
+  /** The start of a download's file name: which world this is. */
+  fileStem() {
+    return `mixednuts-world-${this.get('seedNumber') ?? 'unknown'}`;
+  }
+
+  /**
+   * Sends what `parts` yields (bytes, one piece at a time) as a stream, so a download is never held whole in
+   * memory or in one message between the Worker and the world.
+   */
+  streamOf(parts) {
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    this.ctx.waitUntil(
+      (async () => {
+        try {
+          for await (const part of parts) if (part.length) await writer.write(part);
+          await writer.close();
+        } catch (error) {
+          // The download was dropped, or something broke on the way: the file ends there.
+          await writer.abort(error).catch(() => {});
+        }
+      })(),
+    );
+    return readable;
+  }
+
+  /**
+   * Everything, for download as one JSON file: the flight recorder included (every prompt and reply), which is
+   * most of it. Sent row by row. Email addresses are taken out.
+   */
   exportAll() {
     this.count();
-    const meta = Object.fromEntries(this.sql.exec('SELECT key, value FROM meta').toArray().map((r) => [r.key, parse(r.value)]));
-    const calls = this.sql.exec('SELECT * FROM calls ORDER BY id').toArray().map((c) => ({ ...c, request: parse(c.request), reply: parse(c.reply) }));
-    return {
-      exportedAt: new Date().toISOString(),
-      meta,
-      ticks: this.sql.exec('SELECT * FROM ticks ORDER BY n').toArray().map((t) => ({ ...t, detail: parse(t.detail) })),
-      chronicle: this.sql.exec('SELECT * FROM chronicle ORDER BY day').toArray(),
-      pictures: this.sql.exec('SELECT id, at, kind, subject, tick, model, prompt, mime FROM pictures ORDER BY id').toArray(),
-      calls,
-      events: this.sql.exec('SELECT * FROM events ORDER BY id').toArray(),
+    const sql = this.sql;
+    const meta = Object.fromEntries(sql.exec('SELECT key, value FROM meta').toArray().map((r) => [r.key, parse(r.value)]));
+    const text = new TextEncoder();
+    const out = (s) => text.encode(scrubEmails(s));
+    /** A table's rows as the inside of a JSON list, a few at a time, in the order of their key. */
+    function* rowsOf(table, key, each = (row) => row, batch = 40) {
+      let after = -1;
+      let first = true;
+      for (;;) {
+        const rows = sql.exec(`SELECT * FROM ${table} WHERE ${key} > ? ORDER BY ${key} LIMIT ?`, after, batch).toArray();
+        if (!rows.length) return;
+        after = rows.at(-1)[key];
+        yield out((first ? '' : ',') + rows.map((row) => json(each(row))).join(','));
+        first = false;
+      }
+    }
+    const pictures = sql.exec('SELECT id, at, kind, subject, tick, model, prompt, mime FROM pictures ORDER BY id').toArray();
+    // Who sent what as a god is their login: it stays here.
+    const interventions = sql.exec('SELECT id, at, kind, target, amount, text, status, tick FROM interventions ORDER BY id').toArray();
+    return this.streamOf(
+      (function* () {
+        yield out(`{"exportedAt":${json(new Date().toISOString())},"meta":${json(meta)},"ticks":[`);
+        yield* rowsOf('ticks', 'n', (t) => ({ ...t, detail: parse(t.detail) }));
+        yield out(`],"chronicle":${json(sql.exec('SELECT * FROM chronicle ORDER BY day').toArray())},"pictures":${json(pictures)},"interventions":${json(interventions)},"calls":[`);
+        yield* rowsOf('calls', 'id', (c) => ({ ...c, request: parse(c.request), reply: parse(c.reply) }));
+        yield out(`],"events":${json(sql.exec('SELECT * FROM events ORDER BY id').toArray())}}`);
+      })(),
+    );
+  }
+
+  /**
+   * A world to watch again anywhere: a zip with the world, every hour (the timeline and the story as told), the
+   * chronicle and the pictures, which the replay page plays back without a server. The public pack holds what
+   * any visitor is shown; the one "with secrets" what an admin is (thoughts, feelings, secrets, the dice).
+   * Neither has the flight recorder, the admins' logins or what the world cost.
+   */
+  async replayPack({ secrets = false } = {}) {
+    this.count();
+    if (!this.get('bible') || !this.get('state')) throw new Error('There is no world to pack yet.');
+    const savedAt = new Date();
+    const view = await this.view({ admin: secrets, ticks: 0 });
+    const status = view.status;
+    const world = {
+      bible: view.bible,
+      state: view.state,
+      pictures: view.pictures,
+      chronicle: this.chronicle({ admin: secrets, limit: 100_000 }),
+      status: { seed: status.seed, narrator: status.narrator, ticks: status.ticks, tickMinutes: status.tickMinutes, state: 'replay' },
     };
+    const timeline = this.timeline({ admin: secrets });
+    const wanted = new Set([...Object.values(view.pictures.portrait ?? {}), ...Object.values(view.pictures.place ?? {}), ...Object.values(view.pictures.moment ?? {})]);
+    const pictures = this.sql
+      .exec('SELECT id, kind, subject, tick, mime FROM pictures ORDER BY id')
+      .toArray()
+      .filter((p) => wanted.has(p.id))
+      .map((p) => ({ ...p, file: `pictures/${p.id}.${{ 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg' }[p.mime] ?? 'img'}` }));
+    const about = {
+      format: 'mixednuts-replay',
+      version: 1,
+      savedAt: savedAt.toISOString(),
+      view: secrets ? 'secrets' : 'public',
+      title: view.bible.title,
+      hours: timeline.length,
+      pictures,
+    };
+    const readme = [
+      `${view.bible.title}: a replay of a mixednuts world, ${timeline.length} hours, saved ${savedAt.toISOString().slice(0, 10)}.`,
+      secrets ? 'This pack has the secrets in it: what everyone thought and felt, and what the author hid.' : 'This pack holds what any visitor of the world could see.',
+      'To watch it: on the mixednuts site, open /sim/?replay and choose this file.',
+      '',
+    ].join('\n');
+    const sql = this.sql;
+    const zip = zipWriter(savedAt);
+    return this.streamOf(
+      (async function* () {
+        yield* await zip.add('README.txt', readme);
+        yield* await zip.add('replay.json', json(about));
+        yield* await zip.add('world.json', scrubEmails(json(world)));
+        yield* await zip.add('timeline.json', scrubEmails(json(timeline)));
+        // The story as told, a day or so at a time: "hours.json" is one JSON list, written in pieces.
+        const hours = [];
+        let after = 0;
+        for (;;) {
+          const rows = sql.exec(`SELECT n, at, clock, roll, headline, summary, prose${secrets ? ', detail' : ''} FROM ticks WHERE n > ? ORDER BY n LIMIT 200`, after).toArray();
+          if (!rows.length) break;
+          after = rows.at(-1).n;
+          hours.push(...rows.map((t) => (secrets ? { ...t, detail: parse(t.detail) } : t)));
+        }
+        yield* await zip.add('hours.json', scrubEmails(json(hours)));
+        hours.length = 0;
+        for (const p of pictures) {
+          const row = sql.exec('SELECT bytes FROM pictures WHERE id = ?', p.id).toArray()[0];
+          if (row) yield* await zip.add(p.file, new Uint8Array(row.bytes));
+        }
+        yield zip.end();
+      })(),
+    );
   }
 
   // Live watchers.

@@ -14,7 +14,7 @@ const STRIDE = 0.62; // ground covered per step
 const GROUND = 0.5; // a platform's top
 const CELL = 3; // one character of the map, on the ground
 const PLATFORM = 3.2; // a place's radius
-const pictureUrl = (id) => `/api/world/pictures/${id}`;
+const pictureUrl = (id) => window.simPictureUrl(id); // from the world, or in a replay from the pack
 const hash = (text) => [...text].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));

@@ -1433,3 +1433,45 @@ button.link {
 .health-numbers dd {
   margin: 0;
 }
+
+/* A replay: the bar to open a pack, which shrinks to a line once one is open. */
+.replay-bar {
+  max-width: 640px;
+  margin: 12vh auto 0;
+  padding: 22px 24px;
+  border: 1px dashed color-mix(in srgb, var(--faint) 50%, transparent);
+  border-radius: 12px;
+  text-align: center;
+}
+.replay-bar.open {
+  max-width: none;
+  margin: 0 0 10px;
+  padding: 6px 12px;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--faint) 25%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  text-align: left;
+  font-size: 0.9rem;
+}
+.replay-bar p {
+  margin: 0 0 12px;
+}
+.replay-bar.open p {
+  margin: 0;
+}
+.replay-bar.open #replay-what {
+  flex: 1 1 320px;
+}
+.replay-bar .file {
+  display: inline-block;
+  margin-right: 8px;
+}
+.replay-bar .file input {
+  max-width: 230px;
+}
+.replay-bar .message:empty {
+  display: none;
+}

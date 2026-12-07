@@ -13,7 +13,7 @@ window.SimTimeline = (() => {
   const TURNING_POINTS = 8;
   const PLAY_MS = 900;
 
-  function create(root, { onSelect, onUnfollow }) {
+  function create(root, { onSelect, onUnfollow, now = 'Now' }) {
     let rows = [];
     let marker = null; // following someone: which hours are theirs
     let markName = '';
@@ -23,7 +23,7 @@ window.SimTimeline = (() => {
     const label = make('div', { class: 'tl-label' });
     const summary = make('p', { class: 'tl-summary' });
     const play = make('button', { type: 'button', class: 'tl-play' }, 'Play');
-    const live = make('button', { type: 'button', class: 'tl-live' }, 'Now');
+    const live = make('button', { type: 'button', class: 'tl-live' }, now);
     const head = make('div', { class: 'tl-head' });
     head.append(label, play, live);
     const bars = make('svg:svg', { class: 'tl-bars', preserveAspectRatio: 'none', role: 'presentation' });
@@ -138,7 +138,7 @@ window.SimTimeline = (() => {
       range.max = last;
       range.value = viewing ?? last;
       const shown = rowOf(viewing) ?? rows.at(-1);
-      label.textContent = viewing == null ? `Now · ${shown.clock} · ${shown.headline}` : `${shown.clock} · ${shown.headline}`;
+      label.textContent = viewing == null ? `${now} · ${shown.clock} · ${shown.headline}` : `${shown.clock} · ${shown.headline}`;
       summary.textContent = shown.summary ?? '';
       live.disabled = viewing == null;
       follow.hidden = !marker;

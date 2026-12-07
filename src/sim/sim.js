@@ -2,9 +2,13 @@
 // Text from the world (written by Claude) is always set as text, never as HTML.
 // The same page is the public viewer at /sim/ and, with admin controls, the admin page at /admin/.
 const $ = (id) => document.getElementById(id);
-const ADMIN = location.pathname.startsWith('/admin');
+// With ?replay it plays a world back from a replay pack (a file saved from a world): no server, nothing live.
+const REPLAY = new URLSearchParams(location.search).has('replay');
+const ADMIN = !REPLAY && location.pathname.startsWith('/admin');
 const API = ADMIN ? '/admin/api/world' : '/api/world';
+const TIMELINE = `${API}/timeline`;
 let state = null;
+let pack = null; // the replay opened: { about, view, timeline, hours, urls }
 
 const el = (tag, text, className) => {
   const node = document.createElement(tag);
@@ -14,6 +18,7 @@ const el = (tag, text, className) => {
 };
 
 async function api(path, options = {}) {
+  if (REPLAY) return fromPack(path);
   const response = await fetch(path, {
     ...options,
     headers: { 'content-type': 'application/json', ...(options.headers ?? {}) },
@@ -22,6 +27,18 @@ async function api(path, options = {}) {
   if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status})`);
   return data;
 }
+
+/** In a replay, what the server would have answered comes from the pack. */
+function fromPack(path) {
+  if (!pack) throw new Error('No replay is open');
+  const hour = path.match(/\/hours\/(\d+)$/);
+  if (hour && pack.hours.has(Number(hour[1]))) return pack.hours.get(Number(hour[1]));
+  if (path.startsWith(TIMELINE)) return pack.timeline.filter((r) => r.n > Number(new URLSearchParams(path.split('?')[1]).get('after') ?? 0));
+  if (path === API) return pack.view;
+  throw new Error('Not in a replay');
+}
+// Pictures come from the world, or in a replay from the pack.
+window.simPictureUrl = (id) => (REPLAY ? pack?.urls.get(Number(id)) ?? '' : `/api/world/pictures/${id}`);
 
 const details = (summary, ...children) => {
   const d = el('details');
@@ -119,7 +136,7 @@ function conditionTags(c) {
 /** One card per character: what anyone could see; for admins, their mind too. */
 function pictureOf(id, alt, className) {
   const img = el('img', null, className);
-  img.src = `/api/world/pictures/${id}`;
+  img.src = window.simPictureUrl(id);
   img.alt = alt;
   img.loading = 'lazy';
   return img;
@@ -210,6 +227,11 @@ function inMinutes(iso) {
 function showStatus(status) {
   if (!status) return;
   if (state) state.status = status;
+  if (REPLAY) {
+    const about = pack?.about;
+    if (about) $('status').textContent = `Replay · ${about.hours} hours · saved ${new Date(about.savedAt).toLocaleDateString(undefined, { dateStyle: 'long' })}${about.view === 'secrets' ? ' · with secrets' : ''}`;
+    return;
+  }
   const parts = [
     status.seeding ? `Writing a new world from "${status.seeding}" (Opus takes a few minutes)` : '',
     status.state === 'running' ? `Running, next hour in ${inMinutes(status.nextTickAt)}` : 'Paused',
@@ -231,7 +253,7 @@ function showStatus(status) {
 function render(view) {
   state = view;
   const { bible } = view;
-  tabAvailable('admin', view.me.admin);
+  tabAvailable('admin', view.me.admin && !REPLAY);
   if (!bible) {
     $('title').textContent = 'A world is being written…';
     showStatus(view.status);
@@ -272,7 +294,7 @@ function render(view) {
   followTimeline(view);
   renderChronicle(view);
   $('ticks').replaceChildren(...view.ticks.map((t) => tickItem(t)));
-  if (view.me.admin) {
+  if (view.me.admin && !REPLAY) {
     $('calls').replaceChildren(
       ...(view.recentCalls ?? []).map((c) =>
         el('li', `${c.at.slice(11, 19)} ${c.purpose} t${c.tick} ${c.model} ${c.ms ?? '?'}ms in ${c.input_tokens} out ${c.output_tokens} $${(c.cost_usd ?? 0).toFixed(4)}${c.error ? ` ERROR ${c.error}` : ''}`),
@@ -287,8 +309,8 @@ function render(view) {
 
 // The scene (2D map or 3D) and the web of feelings show the world now, or as it was at the hour chosen on the
 // timeline (from that hour's snapshot).
-const TIMELINE = ADMIN ? '/admin/api/world/timeline' : '/api/world/timeline';
 const timeline = SimTimeline.create($('timeline'), {
+  now: REPLAY ? 'The end' : 'Now',
   onSelect: (n) => {
     renderScene();
     showHour(n);
@@ -383,7 +405,7 @@ function bubbleFor(name, { full }) {
     cardButton.type = 'button';
     cardButton.addEventListener('click', () => showCard(name));
     buttons.append(cardButton);
-    if (state.me.admin && c.status !== 'dead') {
+    if (state.me.admin && !REPLAY && c.status !== 'dead') {
       const whisper = el('button', 'Whisper');
       whisper.type = 'button';
       whisper.addEventListener('click', () => godAim('whisper', name));
@@ -542,7 +564,7 @@ function drawHour(row, told, live) {
     b.addEventListener('click', () => timeline.select(to));
     return b;
   };
-  nav.append(step('‹', row.n - 1, 'The hour before'), el('span', `${row.clock}`, 'when'), el('span', live ? 'Now' : `Hour ${row.n} of ${timeline.last}`, live ? 'badge live' : 'badge'), step('›', row.n + 1, 'The hour after'));
+  nav.append(step('‹', row.n - 1, 'The hour before'), el('span', `${row.clock}`, 'when'), el('span', live ? (REPLAY ? `The end · hour ${row.n}` : 'Now') : `Hour ${row.n} of ${timeline.last}`, live ? 'badge live' : 'badge'), step('›', row.n + 1, 'The hour after'));
   const parts = [nav, el('h2', row.headline)];
   if (row.summary) parts.push(el('p', row.summary, 'summary'));
   if (row.moment) parts.push(pictureOf(row.moment, row.headline, 'moment'));
@@ -613,7 +635,7 @@ function renderHud(view, clock) {
   const [day, time] = String(clock ?? '').replace(/ \(.*\)/, '').split(', ');
   const chips = [chip(`clock ${sky}`, el('span', sky === 'night' ? '☾' : '☀', 'glyph'), el('strong', day ?? ''), el('span', `${time ?? ''} · ${sky}`))];
   if (timeline.viewing != null) {
-    const back = el('button', 'Looking back · return to now', 'chip back');
+    const back = el('button', REPLAY ? `Hour ${timeline.viewing} of ${timeline.last} · go to the end` : 'Looking back · return to now', 'chip back');
     back.type = 'button';
     back.addEventListener('click', () => timeline.select(null));
     chips.push(back);
@@ -621,7 +643,7 @@ function renderHud(view, clock) {
     const next = chip('next', el('span', '', 'next-label'), el('span', null, 'next-bar'));
     next.id = 'next-hour';
     chips.push(next);
-  } else if (view.status) chips.push(chip('next', el('span', 'Paused')));
+  } else if (view.status) chips.push(chip('next', el('span', REPLAY ? 'A replay: this is how it ended' : 'Paused')));
   for (const cd of view.state.countdowns ?? []) {
     const c = chip(`deadline${cd.days <= 7 ? ' urgent' : ''}`, el('strong', `${cd.days} day${cd.days === 1 ? '' : 's'}`), el('span', cd.name));
     c.title = view.bible.countdowns?.find((x) => x.name === cd.name)?.description ?? '';
@@ -928,7 +950,7 @@ function connect() {
 
 /** Without a live connection: fetch the world and add what's new. */
 async function poll() {
-  if (live || document.hidden) return;
+  if (REPLAY || live || document.hidden) return;
   try {
     const view = await api(API);
     if (!state || view.status.seed !== state.status.seed || view.status.ticks < state.status.ticks || view.me.admin) {
@@ -991,7 +1013,82 @@ setInterval(() => {
   showStatus(state.status);
   tickNextHour();
 }, 1000);
-load()
-  .then(() => setScene(sceneMode))
-  .then(connect)
-  .catch((error) => ($('status').textContent = `Couldn't load the world: ${error.message}`));
+
+// A replay: the world comes from a pack, chosen here, dropped on the page, or named in the address
+// (?replay=/a/file/on/this/site.zip).
+async function openReplay(buffer) {
+  const { readZip } = await import('/sim/zip.js');
+  const files = readZip(buffer);
+  const read = async (name) => {
+    if (!files.has(name)) throw new Error('This zip is not a replay pack');
+    return JSON.parse(await files.get(name).text());
+  };
+  const about = await read('replay.json');
+  if (about.format !== 'mixednuts-replay') throw new Error('This zip is not a replay pack');
+  if (about.version > 1) throw new Error('This replay pack is from a newer mixednuts than this page');
+  const [world, rows, told] = await Promise.all([read('world.json'), read('timeline.json'), read('hours.json')]);
+  for (const url of pack?.urls.values() ?? []) URL.revokeObjectURL(url);
+  const urls = new Map();
+  for (const p of about.pictures ?? []) {
+    // Pictures only: a pack is a file from anywhere.
+    if (!files.has(p.file) || !['image/webp', 'image/png', 'image/jpeg'].includes(p.mime)) continue;
+    urls.set(Number(p.id), URL.createObjectURL(new Blob([await files.get(p.file).bytes()], { type: p.mime })));
+  }
+  pack = {
+    about,
+    urls,
+    timeline: rows,
+    hours: new Map(told.map((t) => [t.n, t])),
+    // Every hour is in the pack: the list of hours shows them all, newest first.
+    view: { ...world, ticks: [...told].reverse(), me: { admin: about.view === 'secrets' } },
+  };
+  timelineWorld = null;
+  hours.clear();
+  document.querySelector('main').hidden = false;
+  $('replay-bar').classList.add('open');
+  $('replay-what').textContent = `${about.title}: ${about.hours} hours${about.view === 'secrets' ? ', with what everyone thought and felt' : ''}. Press Play under the scene, or drag across the hours.`;
+  await load();
+  await setScene(sceneMode);
+  // From the beginning.
+  if (rows.length) timeline.select(rows[0].n);
+}
+async function openReplayFrom(getBuffer) {
+  const message = $('replay-message');
+  message.textContent = 'Opening…';
+  try {
+    await openReplay(await getBuffer());
+    message.textContent = '';
+  } catch (error) {
+    message.textContent = `Couldn't open it: ${error.message}.`;
+  }
+}
+
+if (REPLAY) {
+  document.querySelector('main').hidden = true;
+  $('replay-bar').hidden = false;
+  $('status').textContent = 'Replay';
+  $('replay-file').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    if (file) openReplayFrom(() => file.arrayBuffer());
+  });
+  document.addEventListener('dragover', (event) => event.preventDefault());
+  document.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const file = event.dataTransfer?.files?.[0];
+    if (file) openReplayFrom(() => file.arrayBuffer());
+  });
+  const from = new URLSearchParams(location.search).get('replay');
+  // A file on this site only.
+  if (from && /^\/(?!\/)/.test(from)) {
+    openReplayFrom(async () => {
+      const response = await fetch(from);
+      if (!response.ok) throw new Error(`no file there (${response.status})`);
+      return response.arrayBuffer();
+    });
+  }
+} else {
+  load()
+    .then(() => setScene(sceneMode))
+    .then(connect)
+    .catch((error) => ($('status').textContent = `Couldn't load the world: ${error.message}`));
+}

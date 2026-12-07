@@ -14,6 +14,12 @@ const reply = (body, status = 200, headers = {}) =>
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers },
   });
 
+/** A file to keep, sent as it is made. */
+const download = (stream, name, type) =>
+  new Response(stream, { headers: { 'content-type': type, 'cache-control': 'no-store', 'content-disposition': `attachment; filename="${name}"` } });
+/** Now, for a file name: 2026-12-07-17-45-55. */
+const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+
 /** Body of an admin POST. JSON only: a plain HTML form from another site can't send it, which blocks forged requests. */
 async function bodyOf(request) {
   if (!(request.headers.get('content-type') ?? '').includes('application/json')) throw new Error('Send JSON.');
@@ -63,10 +69,11 @@ export default {
         'GET /admin/api/world': async () => reply({ ...(await world.view({ admin: true })), me: { admin: true, email: me.email } }),
         'GET /admin/api/world/health': async () => reply(await world.health()),
         'GET /admin/api/world/timeline': async () => reply(await world.timeline({ admin: true, after: url.searchParams.get('after') })),
-        'GET /admin/api/world/export': async () => {
-          const data = await world.exportAll();
-          const name = `mixednuts-world-${data.meta.seedNumber ?? 'unknown'}-${data.exportedAt.slice(0, 19).replace(/[:T]/g, '-')}.json`;
-          return reply(data, 200, { 'content-disposition': `attachment; filename="${name}"` });
+        // Downloads are streamed from the world: a long world's is too big to hold in one piece.
+        'GET /admin/api/world/export': async () => download(await world.exportAll(), `${await world.fileStem()}-${stamp()}.json`, 'application/json; charset=utf-8'),
+        'GET /admin/api/world/pack': async () => {
+          const secrets = url.searchParams.get('view') === 'secrets';
+          return download(await world.replayPack({ secrets }), `${await world.fileStem()}-replay${secrets ? '-with-secrets' : ''}-${stamp()}.zip`, 'application/zip');
         },
         'POST /admin/api/world/seed': async () => reply(await world.start({ ...(await bodyOf(request)), by: me.email })),
         'POST /admin/api/world/pause': async () => reply(await world.pause()),

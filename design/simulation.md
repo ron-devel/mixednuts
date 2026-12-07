@@ -179,8 +179,11 @@ For a simulation budget of **$50 a month** (half the monthly credits), all estim
 ## Archive, export and replay
 
 - **Everything is kept** in the world's database: every tick, thought, intention, dice roll, intervention, and every Claude call (see "Flight recorder").
-- **Export:** download a whole world as one JSON file.
-- **Replay:** the viewer plays an archive back with a timeline to scrub through. Claude doesn't answer the same way twice, so a replay plays back what happened rather than running it again. Starting a new world from the same seed gives a different story from the same beginning.
+- **Export** (admins): the whole world as one JSON file, flight recorder included (every prompt and reply, nine tenths of the file). It is for looking into how a world went, not for watching it. Sent row by row as a stream, because a long world's export is too big for one message between the Worker and the world.
+- **Replay pack (built, v42)** (admins): a zip to watch a world again anywhere, without a server: `world.json` (the bible and how it ended), `timeline.json` (every hour: where everyone was, what was said, what changed), `hours.json` (the story as told), the chronicle and the pictures. Two kinds: **what visitors see**, and **with secrets** (thoughts, feelings, secrets, the dice, the narrator's notes). Neither has the flight recorder or what the world cost. Any unzip opens it; text is deflated, pictures are stored as they are (`src/sim/zip.js`, our own, about 130 lines).
+- **Replay page:** `/sim/?replay` is the viewer fed from a pack instead of the live world: choose the file or drop it on the page, and it starts at the first hour with the timeline to scrub or play. Nothing is asked of the server. `?replay=/some/file.zip` opens a pack kept on the site itself, so a finished world can be published as a static file (Cloudflare takes files up to 25 MiB).
+- **No email addresses in what is downloaded** (`worker/scrub.js`): the flight recorder says who started a world or sent something as a god, by login; in the export and the packs that reads "an admin", and who sent which intervention stays in the world.
+- Claude doesn't answer the same way twice, so a replay plays back what happened rather than running it again. Starting a new world from the same seed gives a different story from the same beginning.
 
 ## The chronicle (built)
 

@@ -17,6 +17,13 @@
       <span class="status" id="status">Connecting…</span>
     </header>
 
+    <section id="replay-bar" class="replay-bar" hidden>
+      <p id="replay-what">A replay plays a world back from a file, hour by hour: a replay pack saved from a world.</p>
+      <label class="file">Open a replay pack <input id="replay-file" type="file" accept=".zip,application/zip" /></label>
+      <span class="small">or drop the file anywhere on this page</span>
+      <p id="replay-message" class="message small" role="status"></p>
+    </section>
+
     <main>
       <section class="world">
         <div class="world-head">
@@ -112,7 +119,13 @@
           <button data-action="repaint" title="Venice: paint every portrait and place again, in today's style (about $0.06 each)">Repaint</button>
           <label>Every <input id="speed" type="number" min="1" max="1440" /> min</label>
           <button data-action="speed">Set</button>
-          <a href="/admin/api/world/export" download>Export</a>
+          <a href="/admin/api/world/export" download title="Everything as one JSON file, every prompt and reply included: for looking into how it went">Export</a>
+        </div>
+        <div class="row small">
+          Replay pack:
+          <a href="/admin/api/world/pack" download title="A zip to watch this world again anywhere: every hour, the chronicle and the pictures, as any visitor sees them">what visitors see</a>
+          <a href="/admin/api/world/pack?view=secrets" download title="The same, with what everyone thought and felt, the secrets and the dice">with secrets</a>
+          <a href="/sim/?replay">Open a replay</a>
         </div>
         <p id="admin-message" class="message" role="status"></p>
         <div id="health" class="health" hidden>
