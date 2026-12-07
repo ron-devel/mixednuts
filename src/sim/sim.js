@@ -852,6 +852,45 @@ $('god-form').addEventListener('submit', async (event) => {
 
 async function load() {
   render(await api(API));
+  if (ADMIN && state?.me?.admin) loadHealth();
+}
+
+/** For admins: how the world is doing, in a few flags and numbers, and what the check says of its bible. */
+async function loadHealth() {
+  let h;
+  try {
+    h = await api(`${API}/health`);
+  } catch {
+    return; // an older Worker, or no world yet: the panel stays hidden
+  }
+  if (!h?.flags) return;
+  $('health').hidden = false;
+  $('health-flags').replaceChildren(...(h.flags.length ? h.flags.map((f) => el('li', f, 'flag')) : [el('li', `Nothing to flag in the last ${h.hours.told} told hours.`, 'fine')]));
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  const sizes = Object.entries(h.feelings.bySize).map(([size, n]) => `${n} by ${size}`).join(', ');
+  const kinds = Object.entries(h.cost.byKind).sort((a, b) => b[1].usd - a[1].usd).map(([kind, c]) => `${kind} $${c.usd.toFixed(2)}`).join(', ');
+  const rows = [
+    ['Looked at', `the last ${h.hours.looked} of ${h.hours.total} hours (${h.hours.told} told, the rest slept through)`],
+    ['Refused by the rules', `${h.refusals.refused} of ${h.refusals.sent} changes (${pct(h.refusals.share)})${h.refusals.why.length ? `: ${h.refusals.why.map((w) => `${w.why} ×${w.n}`).join(', ')}` : ''}`],
+    ['Standing still', `${pct(h.pacing.quietShare)} of told hours changed little; ${h.pacing.quietNow} in a row now`],
+    ['Feelings', h.feelings.moves ? `${h.feelings.moves} changes (${sizes}); ${Object.entries(h.feelings.byAspect).map(([a, n]) => `${a} ${n}`).join(', ')}` : 'no changes'],
+    ['Getting about', `${h.movement.perToldHour} moves a told hour; ${h.movement.alive} alive in ${h.movement.places} places, the biggest group ${h.movement.biggestGroup}`],
+    ['Supplies', h.supplies.length ? h.supplies.map((s) => `${s.what}: about ${s.days} days`).join('; ') : 'nothing that people live on'],
+    ['Dead', h.dead.join(', ') || 'nobody'],
+    ['No plan for today', h.goals.noPlan.join(', ') || 'nobody'],
+    ['Long-term goal changed', h.goals.changed.join(', ') || 'nobody yet'],
+    ['Cost so far', `$${h.cost.total.toFixed(2)} (${kinds || 'nothing'}); $${h.cost.perToldHour.toFixed(3)} a told hour for the narrator and the minds`],
+  ];
+  $('health-numbers').replaceChildren(...rows.flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
+  const seeding = h.check.atSeeding;
+  const dry = h.check.dry;
+  const died = dry.deaths.map((d) => `${d.name} dies${d.cause ? ` of ${d.cause}` : ''} ${d.hour} hours in`).join('; ');
+  $('health-check').replaceChildren(
+    ...h.check.fix.map((x) => el('li', `Worth putting right: ${x}`, 'flag')),
+    ...h.check.notes.map((x) => el('li', x)),
+    ...(seeding?.revised?.length ? [el('li', `At seeding the bible went back to its author once, for: ${seeding.revised.join(' ')}`)] : []),
+    el('li', `The first ${dry.hours} hours with nobody doing anything: ${died || 'nobody dies'}.`),
+  );
 }
 
 function addTick(tick) {

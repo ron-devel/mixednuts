@@ -61,6 +61,7 @@ export default {
 
       const admin = {
         'GET /admin/api/world': async () => reply({ ...(await world.view({ admin: true })), me: { admin: true, email: me.email } }),
+        'GET /admin/api/world/health': async () => reply(await world.health()),
         'GET /admin/api/world/timeline': async () => reply(await world.timeline({ admin: true, after: url.searchParams.get('after') })),
         'GET /admin/api/world/export': async () => {
           const data = await world.exportAll();

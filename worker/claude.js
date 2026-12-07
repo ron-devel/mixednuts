@@ -6,7 +6,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod';
 import { costOf } from './cost.js';
-import { BIBLE_SYSTEM, MAP_SYSTEM, biblePrompt, mapPrompt, characterSystem, chroniclePrompt, chronicleSystem, lifePrompt, narratorPrompt, narratorSystem, perceptionPrompt, SUMMARY_SYSTEM, summaryPrompt } from './prompts.js';
+import { BIBLE_SYSTEM, MAP_SYSTEM, biblePrompt, revisePrompt, mapPrompt, characterSystem, chroniclePrompt, chronicleSystem, lifePrompt, narratorPrompt, narratorSystem, perceptionPrompt, SUMMARY_SYSTEM, summaryPrompt } from './prompts.js';
 import { ASPECTS, EFFECT_TYPES, NEEDS } from './rules.js';
 
 /** Opus writes the bible once per world (people, motives, secrets: everything else grows from it). */
@@ -217,6 +217,18 @@ export function claudeMinds({ apiKey, baseURL }) {
         prompt: biblePrompt(seed),
         format: FORMATS.bible,
         effort: 'high',
+        maxTokens: 32000,
+        timeoutMs: 600_000,
+      }),
+    // The bible again, with what the check found put right (once, before the world starts).
+    reviseBible: ({ seed, bible, problems }) =>
+      call(client, {
+        purpose: 'bible, revised',
+        model: BIBLE_MODEL,
+        system: BIBLE_SYSTEM,
+        prompt: revisePrompt({ seed, bible, problems }),
+        format: FORMATS.bible,
+        effort: 'medium',
         maxTokens: 32000,
         timeoutMs: 600_000,
       }),

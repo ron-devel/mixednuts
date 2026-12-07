@@ -1401,3 +1401,35 @@ button.link {
 /* The world's map as text. */
 .plan { margin: 1rem 0; }
 .plan pre { margin: 0 0 0.4rem; padding: 0.8rem 1rem; overflow-x: auto; font: 0.8rem/1.05 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.25em; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); border-radius: 8px; }
+
+.health {
+  margin: 12px 0 18px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--faint) 30%, transparent);
+  border-radius: 10px;
+}
+.health h3 {
+  margin: 0 0 6px;
+}
+.health-flags {
+  margin: 0 0 10px;
+  padding-left: 1.1em;
+}
+.health .flag {
+  color: var(--stage);
+}
+.health-flags .fine {
+  color: #4a9d6b;
+}
+.health-numbers {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 14px;
+  margin: 0 0 8px;
+}
+.health-numbers dt {
+  color: var(--faint);
+}
+.health-numbers dd {
+  margin: 0;
+}

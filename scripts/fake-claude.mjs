@@ -65,8 +65,16 @@ export async function startFakeClaude({ respond = defaultResponder, port = 0 } =
 export async function defaultResponder({ kind, prompt, name }) {
   if (kind === 'bible') {
     const { placeholderBible } = await import('../worker/placeholder.js');
+    // Asked to put right what the check found: the same bible, with the stores cut to size.
+    const before = prompt.match(/<bible>\n([^]*)\n<\/bible>/)?.[1];
+    if (before) {
+      const bible = JSON.parse(before);
+      return { ...bible, resources: bible.resources.map((r) => (r.worldStock > 100 ? { ...r, worldStock: 20 } : r)) };
+    }
     const seed = prompt.replace(/^The seed for this world:\s*/, '');
     const bible = { ...placeholderBible(seed), premise: `A world from the fake Claude, grown from "${seed}".`, needs: [] };
+    // A seed with "feast" in it: bread for months, which the check should catch and have put right.
+    if (/feast/i.test(seed)) return { ...bible, needs: ['hunger'], resources: bible.resources.map((r) => (r.name === 'bread' ? { ...r, worldStock: 900 } : r)) };
     if (!/vampire/i.test(seed)) return bible;
     // A seed with "vampire" in it: a world with a need, conditions and a meter of its own, to try them locally.
     const [first, second] = bible.characters;

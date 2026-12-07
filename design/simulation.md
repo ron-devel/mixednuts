@@ -80,6 +80,16 @@ A model left alone tends to be polite: conflicts soften, everyone gets along, th
 
 This belongs in step 2, together with characters having their own minds.
 
+## Checked before it runs, watched while it runs (v40)
+
+The liner taught that a world can be broken by arithmetic before anyone speaks (food for 47 days, deadlines 42 days off: nothing pressed), and that problems only showed in an export read by hand. Both are now code (`worker/check.js`, no model, no cost).
+
+- **The bible is checked at seeding** (`checkBible`): names that match nothing (a character's place, condition or drive; a need that belongs to an unknown condition; a resource relieving a need the world doesn't track); stores of anything people live on that would last more than 14 days or less than a day and a half; nothing due within the first 10 days (a note, not a fault).
+- **A dry run** (`dryRun`): the first 48 hours with the rules alone, nobody doing anything but eating what is there. Anyone who dies of arithmetic in the first day is a fault of the bible.
+- **What is worth putting right goes back to the author once** (`reviseBible`, one more Opus call, only when something was found): the bible comes back changed in those points only, and is kept if it has fewer faults than before. What was sent back, and what the check still says, is kept with the world and in the flight recorder.
+- **"How the world is doing"** on the admin tab (`GET /admin/api/world/health`, `healthOf`), from the last 72 hours: what the rules refuse and why, how many told hours changed little, how feelings move (how many, how big, which kind), how much people get about, who is in danger, how many days the stores last, who has no plan, whose long-term goal changed, and the cost by kind and per told hour. Orange lines on top say what needs a look (more than 12% refused, three quiet hours in a row, three in four changes of feeling the same kind or none of 3 or more, everyone in one place, someone famished, in poor health or dying of a condition, under two days of food).
+- The bible's own calls are now counted with the world they made (they used to be cleared with the world before).
+
 ## The narrator is the game master
 
 Like a tabletop game master (a D&D dungeon master), the narrator is more than a writer. It has three jobs:

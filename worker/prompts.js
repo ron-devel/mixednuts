@@ -57,6 +57,9 @@ ${MAP_RULES}`;
 
 export const biblePrompt = (seed) => `The seed for this world:\n\n${seed}`;
 
+/** The author is shown what the simulation's check found in their bible, once, and writes it again. */
+export const revisePrompt = ({ seed, bible, problems }) => `The seed for this world:\n\n${seed}\n\nYou wrote the bible below. Before the world starts, the simulation checked it against its rules and found:\n${problems.map((p) => `- ${p}`).join('\n')}\n\nWrite the bible again with these put right, and everything else as it is: the same title, people, places, secrets and map.\n\n<bible>\n${JSON.stringify(bible)}\n</bible>`;
+
 /** The world bible as text. With `secrets: false`, for characters: they don't know each other's secrets. */
 export function bibleText(bible, { secrets = true } = {}) {
   const places = bible.places.map((p) => `- ${p.name}: ${p.description}`).join('\n');

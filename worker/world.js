@@ -5,6 +5,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { claudeMinds } from './claude.js';
 import { addSpend, dayOf, overBudget } from './cost.js';
 import { firstSentence, placeholderMinds } from './placeholder.js';
+import { checkBible, healthOf } from './check.js';
 import { RECENT_TICKS, storySoFar } from './prompts.js';
 import { randomFrom } from './rng.js';
 import { MEMORIES_AFTER_DAY, applyEffects, clockAt, initialState } from './rules.js';
@@ -38,6 +39,8 @@ const parse = (s) => (s == null ? null : JSON.parse(s));
 /** A tick without what happened inside it (minds and books), for everyone. */
 const publicTick = ({ detail, ...tick }) => tick;
 
+/** Hours the health panel looks back over. */
+const HEALTH_HOURS = 72;
 /** The same sentence, give or take case, spaces and the full stop. */
 const sameWords = (a, b) => String(a ?? '').toLowerCase().replace(/[\s.]+/g, ' ').trim() === String(b ?? '').toLowerCase().replace(/[\s.]+/g, ' ').trim();
 
@@ -839,6 +842,25 @@ export class World extends DurableObject {
     return view;
   }
 
+  /**
+   * How the world is doing, for admins: its last hours looked over (refusals, standstill, feelings, danger),
+   * what it has cost by kind of call, and the bible checked against the rules (as at seeding, and now).
+   */
+  health({ hours = HEALTH_HOURS } = {}) {
+    this.count();
+    const bible = this.get('bible');
+    const state = this.get('state');
+    if (!bible || !state) return null;
+    const ticks = this.sql
+      .exec('SELECT n, summary, salience, detail FROM ticks ORDER BY n DESC LIMIT ?', hours)
+      .toArray()
+      .reverse()
+      .map((t) => ({ ...t, detail: parse(t.detail) ?? {} }));
+    const calls = this.sql.exec('SELECT purpose, COUNT(*) AS n, SUM(cost_usd) AS usd FROM calls GROUP BY purpose').toArray();
+    const { fix, notes, dry } = checkBible(bible);
+    return { ...healthOf({ bible, state, ticks, calls, hoursTotal: this.lastTick() }), check: { fix, notes, dry, atSeeding: this.get('check') ?? null } };
+  }
+
   /** The chronicle, newest day first; the narrator's private notes only for admins. */
   chronicle({ admin = false, limit = 14 } = {}) {
     return this.sql.exec(`SELECT day, title, text${admin ? ', memo' : ''} FROM chronicle ORDER BY day DESC LIMIT ?`, limit).toArray();
@@ -902,6 +924,8 @@ export class World extends DurableObject {
     if (this.busy) throw new Error('The world is busy; try again in a moment.');
     this.busy = true;
     let bible;
+    let check;
+    const written = [];
     try {
       const minds = narrator === 'claude' ? claudeMinds({ apiKey: this.env.ANTHROPIC_API_KEY, baseURL: this.env.ANTHROPIC_BASE_URL || undefined }) : placeholderMinds();
       if (narrator === 'claude') {
@@ -909,15 +933,32 @@ export class World extends DurableObject {
         if (blocked) throw new Error(`Claude can't play this world: ${blocked}.`);
       }
       const { record, result } = await minds.writeBible(seed);
-      if (narrator === 'claude') this.recordCall(record, 0);
+      if (narrator === 'claude') written.push(record);
       if (!result) throw new Error(`Claude didn't write the bible: ${record.error}`);
       bible = result;
+      // Checked against the rules before it runs: what is worth putting right goes back to the author, once.
+      check = checkBible(bible);
+      if (check.fix.length && minds.reviseBible) {
+        const again = await minds.reviseBible({ seed, bible, problems: check.fix });
+        written.push(again.record);
+        const rechecked = again.result ? checkBible(again.result) : null;
+        if (rechecked && rechecked.fix.length < check.fix.length) {
+          check = { ...rechecked, revised: check.fix };
+          bible = again.result;
+        } else check.revised = [];
+      }
+    } catch (error) {
+      // A bible that failed still cost what it cost.
+      for (const record of written) this.recordCall(record, 0);
+      throw error;
     } finally {
       this.busy = false;
     }
 
     // The previous world's ticks and calls go; today's spending is kept, so a new world can't reset the budget.
     this.sql.exec('DELETE FROM ticks; DELETE FROM calls; DELETE FROM pictures; DELETE FROM chronicle; DELETE FROM interventions;');
+    // The new world's first calls: its bible (they used to go with the old world's, so a world never showed what its bible cost).
+    for (const record of written) this.recordCall(record, 0);
     const number = Number.isInteger(seedNumber) ? seedNumber >>> 0 : crypto.getRandomValues(new Uint32Array(1))[0];
     this.set('seed', seed);
     this.set('seedNumber', number);
@@ -934,10 +975,13 @@ export class World extends DurableObject {
     this.set('replay', null);
     this.set('seedError', null);
     this.set('mapTries', 0);
+    this.set('check', { at: new Date().toISOString(), fix: check.fix, notes: check.notes, revised: check.revised ?? null });
     this.set('tickMinutes', minutes);
     this.set('status', 'running');
     this.set('createdAt', new Date().toISOString());
     this.event('seeded', `${by}: "${seed}" (${narrator}${pictures ? ', with pictures' : ''}, every ${minutes} min, seed number ${number})`);
+    if (check.revised?.length) this.event('check', `The bible was sent back to its author once, for: ${check.revised.join(' ')}`);
+    if (check.fix.length) this.event('check', `Still worth putting right: ${check.fix.join(' ')}`);
     this.schedule(5_000); // the first hour starts in a few seconds
     this.broadcast({ type: 'world' });
     return this.status();
