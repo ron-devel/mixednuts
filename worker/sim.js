@@ -56,10 +56,10 @@ export async function runHour({ minds, bible, state, tick, recent, random, momen
     // The last few things they tried, so they can see when they're going round in circles.
     c.tries = [...(c.tries ?? []), `${clockAt(tick).label}: ${d.intention}`].slice(-TRIES_KEPT);
   }
-  const { applied, rejected } = applyEffects(next, bible, told.effects);
+  const { applied, rejected } = applyEffects(next, bible, told.effects, { tick });
   applied.push(...eatAlongTheWay(next, bible, applied));
   // The narrator hears next hour what the rules refused, so it doesn't keep making the same mistake.
-  next.refused = rejected.slice(0, 6).map((r) => `${[r.effect.type, r.effect.character, r.effect.target && `→ ${r.effect.target}`, r.effect.key].filter(Boolean).join(' ')}: ${r.why}`);
+  next.refused = rejected.slice(0, 8).map((r) => `${[r.effect.type, r.effect.character, r.effect.target && `→ ${r.effect.target}`, r.effect.key].filter(Boolean).join(' ')}: ${r.why}`);
   const moment = momentOf(told.moment, momentsLeft, next);
   remember(next, told.witnessed, clockAt(tick).label);
   // Where the world has a map, someone whose way led through another place was seen there.

@@ -184,7 +184,8 @@ Your jobs:
 - The world itself: weather, animals, crowds and minor people are yours to play.
 - Bodies are real: someone who is starving or failing shows it and feels it, and the people near them can see it. Don't write a meal that isn't in the effects. When someone dies, the world tells you of what; tell that death, not another.
 - Director: watch the pacing. After quiet stretches a small complication is welcome; when a lot is happening, let it play out. Respect the world's rules: needs, belongings and stores are real and limited.
-- Keep the story moving. Don't let a standoff repeat unchanged: when someone presses the same thing for a few hours, bring it to a head (they get it, they are refused for good and it costs something, someone else steps in, or something interrupts). People get hungry, tired and bored, and go elsewhere. Small moments move feelings by 1; a betrayal, a rescue, a confession or a humiliation by 2 or 3.
+- Keep the story moving. Don't let a standoff repeat unchanged: when someone presses the same thing for a few hours, bring it to a head (they get it, they are refused for good and it costs something, someone else steps in, or something interrupts). People get hungry, tired and bored, and go elsewhere.
+- Feelings move in steps that show, when something happens between two people: 2 for something they will still remember tomorrow (a kindness that cost something, a lie noticed, being passed over), 3 when it hurt or warmed, 4 or 5 for a turning point (a betrayal found out, a rescue, a confession, a public humiliation). Nothing smaller is recorded: a passing impression is not a change of feeling. One event, one change: don't record the same feeling again the next hour for the same reason (the rules let a feeling towards the same person move the same way again within two hours only by 3 or more). You are shown how people feel now: trust is not the only feeling (affection, attraction, resentment and jealousy move too), and one already at 10 or -10 can go no further, so look at what else the moment changes.
 - Distance is real where the world says "How far things are". Next door, people come and go within the hour, and a raised voice is overheard. A long walk takes a good part of the hour: whoever makes one arrives late, does little else this hour, and can't also be back. A way through another place is seen by whoever is awake there. Only the people in a place witness what happens in it: far away, nobody knows until someone tells them, so give "witnessed" lines only to those who were there, or next door for what was loud. Let people use this: to be alone, to hide something, to avoid someone, to arrive too late.
 
 The dice are for you alone: never mention dice, rolls or their numbers in what you write. Readers see only the story.
@@ -202,7 +203,7 @@ Write:
   - countdown: the countdown named key gains amount days (a delay +2, a deadline brought forward -1); text says why.
   - need: character's key (one of the needs this world tracks, if any) changes by amount (an injury: health -15); text says why.
   - drive: character's key (a drive) changes by amount, at most 3; text says why.
-  - feeling: character's key (${ASPECTS.join(', ')}) towards target changes by amount, at most 3; text says why.
+  - feeling: character's key (${ASPECTS.join(', ')}) towards target changes by amount: 2 to 5, up or down; text says why.
   - goal: character's key ("long" or "today") becomes text.
   - wake / sleep: character wakes up or falls asleep.
 - witnessed: for each character who saw or heard something this hour, one short line in their own words of what they now remember (what they could know, not others' hidden thoughts).
@@ -262,6 +263,7 @@ export function narratorPrompt({ bible, state, tick, recent, decisions, worldRol
     `## The world now: ${clock.label}\nCommon stores: ${holdingsText(state.stock)}\n${countdowns}`,
     `## People\n${people}`,
     dangerText(state, foods),
+    feelingsNow(state),
     notes.length ? `## Also this hour\n${notes.map((n) => `- ${n}`).join('\n')}` : '',
     state.refused?.length ? `## Refused by the rules last hour (don't repeat these: names as written, and only what people or the stores have)\n${state.refused.map((r) => `- ${r}`).join('\n')}` : '',
     events.length ? `## Sent by the gods this hour (make these happen)\n${events.map((e) => `- ${e}`).join('\n')}` : '',
@@ -296,6 +298,22 @@ function recentText(recent) {
   return [lines.length ? `Earlier, in short:\n${lines.join('\n')}` : '', full.join('\n\n')].filter(Boolean).join('\n\n');
 }
 
+/** How everyone feels about everyone, in a line each: only what isn't 0, strongest first. The referee should know who trusts whom. */
+function feelingsNow(state) {
+  const lines = [];
+  for (const [name, c] of Object.entries(state.characters)) {
+    if (c.status === 'dead') continue;
+    const about = Object.entries(c.feelings ?? {})
+      .map(([other, f]) => {
+        const felt = ASPECTS.filter((a) => f[a]).sort((a, b) => Math.abs(f[b]) - Math.abs(f[a])).map((a) => `${a} ${f[a]}`);
+        return felt.length ? `${other}${state.characters[other]?.status === 'dead' ? ' (dead)' : ''}: ${felt.join(', ')}` : '';
+      })
+      .filter(Boolean);
+    if (about.length) lines.push(`- ${name} → ${about.join('; ')}`);
+  }
+  return lines.length ? `## How people feel about each other now (-10 to 10; what isn't listed is 0)\n${lines.join('\n')}` : '';
+}
+
 /** Who is starving or failing, said outright: numbers in a list of people are easily read past. */
 function dangerText(state, foods) {
   if (!state.needs.includes('health')) return '';
@@ -323,7 +341,7 @@ function pacingText(recent) {
     quiet++;
   }
   if (quiet < QUIET_HOURS) return '';
-  return `## Pacing\nThe last ${quiet} hours changed little: the story is standing still. This hour, settle something: a meeting that was promised is held, a question that hangs is answered, someone who keeps being put off is heard or sent away for good, a secret comes out, or the world interrupts. Whatever it is, it must leave marks in the effects (feelings by 2 or 3, a goal, a belonging, a place).`;
+  return `## Pacing\nThe last ${quiet} hours changed little: the story is standing still. This hour, settle something: a meeting that was promised is held, a question that hangs is answered, someone who keeps being put off is heard or sent away for good, a secret comes out, or the world interrupts. Whatever it is, it must leave marks in the effects (feelings by 3 or more, a goal, a belonging, a place).`;
 }
 const isNight = (t) => /^Everyone sleeps\.?$/.test(String(t.summary ?? '').trim());
 

@@ -31,8 +31,13 @@ export const EFFECT_TYPES = ['move', 'give', 'take', 'use', 'world', 'countdown'
 /** Effects about the world rather than one character. */
 const WORLD_EFFECTS = ['world', 'countdown'];
 
-/** How far one effect may push a soft number in one hour, so a single tick can't flip a character. */
-export const MAX_STEP = { drive: 3, feeling: 3, need: 25 };
+/** How far one effect may push a soft number in one hour (a feeling by half its scale at most: a betrayal found out). */
+export const MAX_STEP = { drive: 3, feeling: 5, need: 25 };
+/** The smallest change of feeling that is kept: a passing impression isn't one. Smaller ones are raised to it. */
+export const MIN_FEELING = 2;
+/** Hours a feeling towards someone rests after it moved: it moves the same way again sooner only by a real blow. */
+export const SETTLE_HOURS = 2;
+export const BLOW = 3;
 /** Memories each character keeps word for word; at the end of each world day they're folded into their life so far. */
 export const MEMORY_LIMIT = 40;
 /** Memories kept word for word after the day is folded in, so the next morning still remembers last night. */
@@ -143,7 +148,11 @@ export function needWord(need, value) {
  * Applies the narrator's effects in order, checking each against the rules. Gives the effects that were
  * applied and the ones rejected, with why. Never throws: a bad effect is just rejected.
  */
-export function applyEffects(state, bible, effects) {
+export function applyEffects(state, bible, effects, { tick } = {}) {
+  // With `tick` (an hour being told now) feelings move in steps that show; without it (an hour played again from
+  // its record, a god's change) effects apply exactly as given.
+  const live = Number.isFinite(tick);
+  if (live) state.felt = (state.felt ?? []).filter((x) => tick - x.tick <= SETTLE_HOURS);
   const applied = [];
   const rejected = [];
   const names = Object.keys(state.characters);
@@ -267,7 +276,18 @@ export function applyEffects(state, bible, effects) {
       else {
         const f = feelingsOf(c, to);
         const before = f[aspect];
-        f[aspect] = clamp(Math.round(before + clamp(amount, -MAX_STEP.feeling, MAX_STEP.feeling)), -10, 10);
+        let step = Math.round(clamp(amount, -MAX_STEP.feeling, MAX_STEP.feeling));
+        const id = `${who}>${to}>${aspect}`;
+        if (live && step) {
+          // Fewer, bigger steps: nothing under MIN_FEELING, and no drip (the same feeling, the same way, hour after hour).
+          if (Math.abs(step) < MIN_FEELING) step = Math.sign(step) * MIN_FEELING;
+          if (Math.abs(step) < BLOW && state.felt.some((x) => x.id === id && x.sign === Math.sign(step))) {
+            reject(effect, `this feeling moved the same way in the last ${SETTLE_HOURS} hours: again only for something new and big (${BLOW} or more)`);
+            continue;
+          }
+        }
+        f[aspect] = clamp(before + step, -10, 10);
+        if (live && f[aspect] !== before) state.felt.push({ tick, id, sign: Math.sign(step) });
         applied.push({ type, character: who, target: to, key: aspect, amount: f[aspect] - before, text: effect.text ?? '' });
       }
     } else if (type === 'goal') {

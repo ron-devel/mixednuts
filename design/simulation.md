@@ -67,6 +67,7 @@ A model left alone tends to be polite: conflicts soften, everyone gets along, th
 - **Drives** per character, 0–10: ambition, faith, fear, pride, desire, loyalty, greed, curiosity…, chosen per world by the bible.
 - **Relationships** per pair: trust, affection, attraction, resentment, jealousy. Love triangles and grudges come out of these on their own.
 - Each tick the narrator may propose changes ("Ana's trust in Bram −2: he lied about the letter"). Our code clamps them, keeps the reason, and the history is visible.
+- **Feelings move in steps that show (v36).** A change is 2 to 5 (2: remembered tomorrow; 3: it hurt or warmed; 4 or 5: a turning point); a change of 1 is counted as 2. After a feeling towards someone has moved, it moves the same way again within two hours only by 3 or more: otherwise the rules refuse it and the narrator is told. The narrator also sees how everyone feels about everyone now (what isn't 0), so it knows what is already at the end of the scale and that trust is not the only feeling. Why: on the liner the narrator moved the same feeling by 1, hour after hour, for the same reason ("her grief arrives a beat too neat", four hours running), 209 of 211 changes were by 1, and four in five were trust. An hour played again from its record applies as recorded.
 
 **Goals:** each character has a long goal (ambition) and a goal for today, and the bible makes some of them collide. Goals can be reached, abandoned or replaced.
 

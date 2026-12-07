@@ -58,7 +58,7 @@ test('body needs are tracked only when the bible asks, and bring health with the
   assert.equal(rejected[0].why, 'this world does not track that need');
 });
 
-test('effects follow the rules: nobody gives what they lack, and one hour moves feelings only a little', () => {
+test('effects follow the rules: nobody gives what they lack, and one hour moves a feeling by 5 at most', () => {
   const bible = tinyBible();
   const s = initialState(bible);
   const { applied, rejected } = applyEffects(s, bible, [
@@ -73,7 +73,7 @@ test('effects follow the rules: nobody gives what they lack, and one hour moves 
   ]);
   assert.deepEqual(rejected.map((r) => r.why), ['Tom has no bread', 'unknown place', 'unknown type']);
   assert.equal(s.characters.Tom.holdings.bread, 2, 'gives at most what Ada had');
-  assert.equal(s.characters.Tom.feelings.Ada.resentment, 5, '+3 at most per hour');
+  assert.equal(s.characters.Tom.feelings.Ada.resentment, 7, '+5 at most per hour');
   assert.equal(s.characters.Ada.holdings.oil, 3, 'takes at most what the stores had');
   assert.equal(s.stock.oil, 0, 'stores never go below zero');
   assert.equal(s.countdowns[0].days, 4);
@@ -148,6 +148,34 @@ test('the books follow the story: eating without food on you draws on the stores
   assert.equal(s.characters.Ada.holdings.bread, 0);
   const plain = tinyBible();
   assert.deepEqual(applyEffects(initialState(plain), plain, [{ type: 'use', character: 'Tom', key: '', amount: 0 }]).rejected.map((r) => r.why), ['unknown resource']);
+});
+
+test('feelings move in steps that show: nothing under 2, no drip hour after hour, and a blow always lands', () => {
+  const bible = tinyBible();
+  const s = initialState(bible);
+  const feel = (tick, amount, key = 'trust') => applyEffects(s, bible, [{ type: 'feeling', character: 'Ada', target: 'Tom', key, amount, text: 'x' }], { tick });
+  assert.equal(feel(1, -1).applied[0].amount, -2, 'a change of 1 counts as 2');
+  assert.match(feel(2, -1).rejected[0].why, /moved the same way in the last 2 hours/);
+  assert.match(feel(3, -2).rejected[0].why, /again only for something new and big \(3 or more\)/);
+  assert.equal(s.characters.Ada.feelings.Tom.trust, -2, 'the drip is not recorded');
+  assert.equal(feel(3, 1).applied[0].amount, 2, 'the other way is something new');
+  assert.equal(feel(3, 2, 'resentment').applied[0].amount, 2, 'and so is another feeling');
+  assert.equal(feel(3, -4).applied[0].amount, -4, 'a blow lands at once');
+  assert.equal(feel(4, -9).applied[0].amount, -5, 'by 5 at most');
+  assert.equal(s.characters.Ada.feelings.Tom.trust, -9);
+  assert.equal(feel(7, -1).applied[0].amount, -1, 'once settled it moves again, as far as the scale goes');
+  assert.equal(feel(10, -2).applied[0].amount, 0, 'at the end of the scale nothing moves');
+  assert.equal(feel(11, -2).applied[0].amount, 0, 'and nothing is refused for it');
+  assert.deepEqual(s.felt, [], 'only the last hours are kept');
+  // An hour played again from its record applies as it was recorded.
+  const again = initialState(bible);
+  applyEffects(again, bible, [{ type: 'feeling', character: 'Ada', target: 'Tom', key: 'trust', amount: 1 }, { type: 'feeling', character: 'Ada', target: 'Tom', key: 'trust', amount: 1 }]);
+  assert.equal(again.characters.Ada.feelings.Tom.trust, 2);
+  assert.equal(again.felt, undefined);
+
+  const prompt = narratorPrompt({ bible, state: s, tick: 12, recent: [], decisions: {}, worldRoll: 10, notes: [] });
+  assert.match(prompt, /## How people feel about each other now[^\n]*\n- Ada → Tom: trust -10, resentment 2\n- Tom → Ada: resentment 2/);
+  assert.match(narratorSystem(bible)[0], /changes by amount: 2 to 5, up or down/);
 });
 
 test('the narrator is told who is in danger, what people lack, and when the story stands still', () => {
@@ -372,7 +400,7 @@ test('a scripted theft: Tom steals Ada\'s bread, she catches him, and both remem
   assert.equal(Tom.location, 'the lamp room');
   assert.equal(Tom.holdings.bread, 1);
   assert.equal(Ada.holdings.bread, 1);
-  assert.deepEqual(Ada.feelings.Tom, { trust: -3, affection: 0, attraction: 0, resentment: 3, jealousy: 0 });
+  assert.deepEqual(Ada.feelings.Tom, { trust: -3, affection: 0, attraction: 0, resentment: 5, jealousy: 0 });
   assert.equal(Tom.drives.fear, 7);
   assert.equal(Ada.goals.today, 'Report Tom.');
   assert.deepEqual(Ada.memories, ['Day 1, 08:00 (morning): I caught Tom with my bread.']);
