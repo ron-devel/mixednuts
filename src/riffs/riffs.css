@@ -88,6 +88,7 @@
 
 /* The count, the big controls and the tempo. */
 .transport,
+.hear,
 .midi {
   padding: 16px;
   border-radius: 14px;
@@ -357,4 +358,51 @@
   .slot[data-state='waiting'] .fire {
     animation: none;
   }
+}
+
+/* Listening to the band. */
+.hear {
+  margin-top: 12px;
+  padding-block: 10px;
+}
+.hear .check {
+  margin: 0;
+}
+.tryout {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--faint) 50%, transparent);
+  color: var(--faint);
+  font-size: 12px;
+}
+.heard {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 0;
+  font-size: 14px;
+}
+.meter {
+  flex: none;
+  width: 120px;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--faint) 30%, transparent);
+}
+.meter i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--faint);
+}
+#hear-state {
+  flex: 1 1 240px;
+  color: var(--faint);
+}
+#hear-state[data-sure='true'] {
+  color: var(--go);
+  font-weight: 600;
 }

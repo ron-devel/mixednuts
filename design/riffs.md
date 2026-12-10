@@ -25,7 +25,7 @@ Clips recorded once from a MIDI keyboard and started in time by a pedal or a key
 
 ## How it is put together
 
-- `src/riffs/core/` has no browser APIs and is tested by `scripts/riffs.test.mjs`: `grid.js` (the grid and `launch`), `deck.js` (slots and what they play: `advance(now, to, late)` hands out note-ons and note-offs by beat; `Stamper` keeps a note-off from being sent before its note-on), `take.js` (a recording becomes a clip), `controls.js` (reading MIDI, assignments, names), `examples.js`. Keep it that way: the same code is meant to move into a native app or a Max for Live device one day.
+- `src/riffs/core/` has no browser APIs and is tested by `scripts/riffs.test.mjs`: `listen.js` (the ear and the follower, see Listening below), `grid.js` (the grid and `launch`), `deck.js` (slots and what they play: `advance(now, to, late)` hands out note-ons and note-offs by beat; `Stamper` keeps a note-off from being sent before its note-on), `take.js` (a recording becomes a clip), `controls.js` (reading MIDI, assignments, names), `examples.js`. Keep it that way: the same code is meant to move into a native app or a Max for Live device one day.
 - `src/riffs/riffs.js` is the page: ports, the slots on screen, storage. Every 25 ms (ticks from a worker, because a browser slows the timers of a page it cannot see) and after every press, `tick()` hands the port everything due in the next 100 ms with its exact time (`output.send(bytes, time)`). Times of taps and presses are the events' own timestamps.
 - **No note is left sounding:** every note-on handed out is remembered until its note-off went out; stopping, a new clip, another channel, Stop all, another port and leaving the page all end what sounds. A test plays random presses and leaps of the grid and counts.
 - A clip is `{ beats, notes: [{ at, len, note, vel }] }`, all in beats, so it follows the tempo.
@@ -40,15 +40,44 @@ Clips recorded once from a MIDI keyboard and started in time by a pedal or a key
 
 Nothing was tried on real gear: a real MIDI port, Ableton, a footswitch, a MIDI keyboard, a phone, Safari. How the page's sound and the click sound. Whether Chrome freezes a covered or minimised window in spite of the worker's ticks. How late a pedal's press arrives in the browser.
 
-## The listener (next)
+## Listening (v47, a try-out)
 
-The plan agreed with the owner: the app listens to the band and holds the tempo and the beat between the owner's taps; the tap on the one stays the truth for where the bar starts.
+The owner: "Can't you write our own tempo follower", "I might want to use this live or with other DAWs", and of the one: "I'd tap the one from time to time." So the app has a listener of its own, with no model and nothing downloaded. It is off until the box "Listen to the band" is ticked, each time the page is opened; with it off everything is as in v46.
 
-- **Ableton's own Tempo Follower** (Live 11) follows a band's tempo from an audio input; its documentation says nothing about finding the first beat of a bar. It is Ableton only, so it is not the plan, but it is a quick way for the owner to see how far tempo following alone goes.
-- **Beat This! Live** (`CPJKU/beat_this_live`, ISMIR 2026, code and weights under MIT): an online beat and downbeat tracker, three sizes (the plain one and "Zero" have a transformer 128 wide, "Large" 512), 50 frames a second. The abstract gives F1 on GTZAN of 86.7 for beats and 74.1 for downbeats, without saying for which size. The README warns that some training recordings are copyrighted, which matters if this becomes a product. The weights are on `cloud.cp.jku.at`, which the cloud environment does not allow yet: the first step is to ask the owner to allow that host, run the model on a recording of the band, and count how often it finds the beat and the one.
+- **What it does.** It holds the tempo and the place of the beats by ear, so the taps can stop. It does **not** find the tempo or the first beat of a bar by itself: a song is still started with three ones (or beat taps), and the one stays the owner's to say.
+- **The ear** (`Ear` in `core/listen.js`): every 10 ms, how much louder each of 24 bands (50 Hz to 9 kHz) got in a window of 23 ms, added up: a number that is high where a drum hit or a plucked note begins. Its own small FFT; about 5 ms of work for a second of sound.
+- **The follower** (`Follower`): once a beat it looks where the last eight beats of the grid fell against what the ear heard, tries the grid a little earlier and later (up to 0.18 of a beat), and moves it half of the way to the best fit, and the length of a beat by a tenth of that. Beats that stand out 1.6 times from the sound around them count fully ("Hears the beat" after four in a row), fainter ones count less, below 1.1 times not at all: then the grid keeps its tempo ("Cannot make out the beat" after eight in a row).
+- **It waits for a tap.** A grid that merely started (a clip was pressed, at whatever tempo is typed in) is not followed: tried on the four recordings from 120 with no tap, it settled on the band's tempo in two and on a wrong one in two. One tap is enough to set it going, so with a wrong tempo and a single tap it can still settle wrongly and say it hears the beat; three ones give it the tempo.
+- **"This is one" while listening.** When it hears the beat and the tap is within 0.15 of a beat of one, that beat becomes the first of the bar and nothing else moves (the ear places a beat better than a foot). Otherwise the tap is believed as in v46: the bar line moves to the tap, and for one bar the listener leaves the grid alone, so a clip started with the tap begins on it and taps on bars running are not disturbed. Two taps on bars running give the tempo too, which is what brings it back after a passage where it lost the band.
+- **The page** (`hear.js`, `hear-worklet.js`): the audio input is opened with echo cancelling, noise removal and levelling off; an audio worklet hands the samples to the page; their time is counted in samples and tied to the page's clock by the promptest arrivals (a piece can come late, never early), so a busy page does not shake it. The input is never played: it leads to the output only through a gain of nothing. A level, what it makes of the beat, the choice of input, and "Play clips earlier by … ms" (moves everything heard, to make up for the delay of the input and of the DAW's sound; set by ear). The chosen input and that number are kept; that listening is on is not.
+
+### Measured (offline, the same code)
+
+Bar lines count as in time within 80 ms, judged 100 ms before each (when a clip would be sent). The foot is off by up to ±25 ms. Listening and tapping were given the same three taps to start.
+
+- **Made-up bands** (drums, bass, hiss; 150 s, five runs each): listening held every bar in all six: steady 97 (median 3 ms), kick only on the one at 132 (4 ms), tempo wandering 4% either way in a minute (15 ms, worst 64), speeding up 96 to 108 (6 ms), fills every four bars (2 ms), a drummer loose by ±25 ms (12 ms). Three taps alone were lost within two bars; a tap every eight bars alone: about 20 ms on steady bands with a worst of 0.2 s, and lost on the two whose tempo moves.
+- **Four finished recordings** (full mixes with a steady beat, of nine tried; the other five had no beat truth to measure against), each as recorded and with the tempo bent three ways (swaying 3% either way in 50 s, in 120 s, and 6% faster by the end): 16 cases of 200 s, two runs each.
+  - Listening, no more taps: all bars held in 13 of 16; 96% of all bars in time, median 7 ms. The three it lost (all with bent tempo) went wrong in a passage without clear beats, where it kept its tempo while the bent tempo moved on, and it did not find the band again by itself.
+  - Listening and one tap every 16 bars: 98% in time (worst case 87%). With two taps on bars running every 16 bars: 98.5% (worst case 89%).
+  - It said "hears the beat" at 19 of the 113 bars that were off (2944 bars in all), all in one recording where it sat half a beat out for a while: there one tap on the one is far from its beats and so is believed.
+  - Taps alone every 8 bars: 68% in time, no case held throughout. Every 4 bars: 78%, 8 of 16.
+  - With the app's own clip mixed into what it hears (a tone on every half beat of its grid, a third as loud as the band): 10 of 16, 91%. So the input should carry the band and not these clips.
+- **In headless Chromium**, a made-up band at 97 played into a stand-in microphone, the page starting at 120: after three taps and 25 s the tempo read 96.97, the grid's beats were on the heard beats within 2 ms, a clip's first note fell 1 ms from a beat of the band, and after 45 s the loop's notes were within 4 ms. A tap 25 ms before the third beat of the bar made that beat the one and moved no beat by more than 4 ms. Unticking stops it.
+
+### Not known
+
+- Everything on real gear: which channels of an audio interface a browser will open, the real delay of an input (the page does not know it; "Play clips earlier" is there to make up for it), how it does with a microphone in a room, with a bass signal alone, or with this band. The recordings above are finished mixes with their tempo bent by a computer, not a band without a click.
+- The message for a refused microphone was not seen in a browser (the headless one answers differently); a missing input was.
+- Tempo bent inside a passage without drums is the known weak spot. Tried and dropped: looking further for the beat the longer it is unsure (it did worse on the same recordings).
+
+## A model for the one (not tried)
+
+What the listener cannot do is find the tempo and the first beat of a bar with no tap at all. That takes a trained model.
+
+- **Beat This! Live** (`CPJKU/beat_this_live`, ISMIR 2026, code and weights under MIT): an online beat and downbeat tracker made for live use, three sizes (the plain one and "Zero" have a transformer 128 wide, "Large" 512), 50 frames a second. The abstract gives F1 on GTZAN of 86.7 for beats and 74.1 for downbeats, without saying for which size. The README warns that some training recordings are copyrighted, which matters if this becomes a product. The weights are on `cloud.cp.jku.at`, which the cloud environment does not allow: to try it, the owner allows that host, and the model is run on the same recordings as above and on one of the band, counting how often it finds the beat and the one. Its speed in a browser is not measured.
+- **Ableton's own Tempo Follower** (Live 11) follows a band's tempo from an audio input; its documentation says nothing about finding the first beat of a bar. Ableton only.
 - **Wanted from the owner:** a recording of the band without a click, best what the listener would hear (drum microphone, full mix or the bass signal).
-- Speed of the model in a browser is not measured. A web page can hear an audio input and the tracker predicts ahead, so the browser's delay is not the obstacle; the open question is how well it hears this band.
-- If it moves into Ableton one day: a Max for Live device can set Live's tempo and start clips; an ordinary VST cannot. A web page cannot speak Ableton Link (it would need a small native helper).
+- If it moves into Ableton one day: a Max for Live device can set Live's tempo and start clips; an ordinary VST cannot. A web page cannot speak Ableton Link (it would need a small native helper). `core/listen.js` has no browser APIs, so it can move with the rest.
 
 ## Offered, not built
 

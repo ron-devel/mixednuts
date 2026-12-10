@@ -5,6 +5,7 @@ import { Deck, Stamper, bytesOf } from '../src/riffs/core/deck.js';
 import { Take } from '../src/riffs/core/take.js';
 import { Controls, readMessage, label, noteName } from '../src/riffs/core/controls.js';
 import { EXAMPLES } from '../src/riffs/core/examples.js';
+import { Ear, Follower } from '../src/riffs/core/listen.js';
 
 // A small seeded random source, so a failing run can be repeated.
 const random = (seed) => () => {
@@ -305,4 +306,186 @@ test('the examples are clips that fit their length', () => {
     assert.ok(name && clip.beats > 0);
     for (const note of clip.notes) assert.ok(note.at >= 0 && note.at < clip.beats && note.len > 0 && note.note >= 0 && note.note < 128, name);
   }
+});
+
+// ---- Listening ----
+
+const RATE = 22050;
+/** Made-up band sound with the truth known: a kick on beats 1 and 3, a snare on 2 and 4, hats, a little hiss. */
+function band(seconds, beats, { seed = 1, from = 0, to = Infinity } = {}) {
+  const r = random(seed);
+  const out = new Float32Array(Math.round(seconds * RATE));
+  const add = (at, length, wave) => {
+    const start = Math.round(at * RATE);
+    for (let i = 0; i < length * RATE && start + i < out.length; i++) out[start + i] += wave(i / RATE);
+  };
+  beats.forEach((t, k) => {
+    if (t < from || t >= to) return;
+    const human = () => (r() * 2 - 1) * 0.008;
+    if (k % 2 === 0) add(t + human(), 0.25, (x) => 0.8 * Math.sin(2 * Math.PI * (50 + 80 * Math.exp(-x * 30)) * x) * Math.exp(-x * 18));
+    else add(t + human(), 0.2, (x) => 0.5 * (r() * 2 - 1) * Math.exp(-x * 25) + 0.3 * Math.sin(2 * Math.PI * 190 * x) * Math.exp(-x * 30));
+    const next = beats[k + 1] ?? t + 0.5;
+    for (const part of [0, 0.5]) add(t + part * (next - t) + human(), 0.05, (x) => 0.12 * (r() * 2 - 1) * Math.exp(-x * 90));
+  });
+  for (let i = 0; i < out.length; i++) out[i] += (r() * 2 - 1) * 0.02;
+  return out;
+}
+/** The time (s) of every beat of a band whose tempo at time t is bpmAt(t). */
+function beatTimes(seconds, bpmAt) {
+  const beats = [];
+  for (let t = 0.5; t < seconds; t += 60 / bpmAt(t)) beats.push(t);
+  return beats;
+}
+/**
+ * Plays the sound to the listener as it would come in, a hundredth of a second at a time. `taps` are
+ * { t (ms), far } "one" taps. Returns how far the grid's bar lines were from the band's, in ms, each judged
+ * a tenth of a second before it came (when a clip for it would be sent).
+ */
+function hear(sound, beats, { taps, listening = true, firstBar = 2, then = () => {} }) {
+  const ear = new Ear(RATE);
+  const grid = new Grid({ bpm: 120 });
+  const follower = new Follower(ear, grid);
+  const queue = [...taps];
+  const errors = [];
+  let bar = firstBar + 3;
+  const chunk = RATE / 100;
+  for (let i = 0; i < sound.length; i += chunk) {
+    const now = ((i + chunk) / RATE) * 1000;
+    ear.push(sound.subarray(i, i + chunk), (i / RATE) * 1000);
+    while (queue.length && queue[0] <= now) {
+      const t = queue.shift();
+      if (listening) follower.one(t);
+      else grid.one(t);
+    }
+    if (listening) follower.update();
+    while (bar * 4 < beats.length && beats[bar * 4] * 1000 - 100 <= now) {
+      errors.push(grid.timeAt((bar - firstBar) * 4) - beats[bar * 4] * 1000);
+      bar++;
+    }
+    then({ now, grid, follower, ear });
+  }
+  return { errors, grid, follower };
+}
+/** Three taps on the first beats of bars 2, 3 and 4, each off by up to 25 ms as a foot is. */
+function threeOnes(beats, seed = 1) {
+  const r = random(seed);
+  return [2, 3, 4].map((bar) => beats[bar * 4] * 1000 + (r() * 2 - 1) * 25);
+}
+const worst = (errors) => Math.max(...errors.map(Math.abs));
+
+test('the ear places a hit where it was', () => {
+  for (const rate of [22050, 44100, 48000]) {
+    const ear = new Ear(rate);
+    const r = random(rate);
+    const sound = Float32Array.from({ length: rate * 2 }, () => (r() * 2 - 1) * 0.001); // a little hiss, as every input has
+    for (const hit of [0.5, 1.2]) for (let i = 0; i < rate * 0.05; i++) sound[Math.round(hit * rate) + i] += Math.sin((2 * Math.PI * 1000 * i) / rate) * Math.exp((-i / rate) * 60);
+    ear.push(sound, 0);
+    for (const hit of [500, 1200]) {
+      let loudest = 0;
+      for (let t = hit - 100; t <= hit + 100; t++) if (ear.at(t) > ear.at(loudest)) loudest = t;
+      near(loudest, hit, 6, `a hit at ${hit} ms, heard at ${rate} Hz`);
+    }
+    assert.ok(ear.at(900) < ear.at(500) / 20, 'next to nothing between the hits');
+  }
+});
+
+test('listening holds a steady band after three taps; the taps alone drift away', () => {
+  const beats = beatTimes(60, () => 97);
+  const sound = band(60, beats);
+  const heard = hear(sound, beats, { taps: threeOnes(beats) });
+  assert.ok(heard.errors.length > 15);
+  assert.ok(worst(heard.errors) < 30, `listening: every bar line within 30 ms (worst ${worst(heard.errors).toFixed(0)})`);
+  near(heard.grid.bpm, 97, 0.5, 'the tempo');
+  assert.ok(heard.follower.sure);
+  // The same foot without listening: 20 ms early on the first tap and 20 ms late on the third is a tempo 0.8% off.
+  const foot = [beats[8] * 1000 - 20, beats[12] * 1000, beats[16] * 1000 + 20];
+  assert.ok(worst(hear(sound, beats, { taps: foot, listening: false }).errors) > 150, 'three taps alone drift away');
+  // The first bar after a tap is the foot's (the tap stands for a bar); from the second on it is the ear's.
+  const made = hear(sound, beats, { taps: foot }).errors;
+  assert.ok(Math.abs(made[0]) < 50 && worst(made.slice(1)) < 30, `and listening makes up for that foot (${made.slice(0, 4).map((e) => e.toFixed(0))})`);
+});
+
+test('listening follows a band that speeds up, and one whose tempo wanders', () => {
+  const faster = beatTimes(90, (t) => 96 + (12 * t) / 90);
+  assert.ok(worst(hear(band(90, faster, { seed: 2 }), faster, { taps: threeOnes(faster, 2) }).errors) < 40, 'speeding up from 96 to 108');
+  const wanders = beatTimes(90, (t) => 104 * (1 + 0.04 * Math.sin((2 * Math.PI * t) / 60)));
+  assert.ok(worst(hear(band(90, wanders, { seed: 3 }), wanders, { taps: threeOnes(wanders, 3) }).errors) < 60, 'wandering 4% either way');
+});
+
+test('where the band stops, the grid keeps its tempo and says it is not sure', () => {
+  const beats = beatTimes(60, () => 110);
+  // The band plays to 0:25, is silent (only hiss) to 0:40, and comes back in time.
+  const sound = band(60, beats, { from: 0, to: 25 });
+  const back = band(60, beats, { from: 40, seed: 5 });
+  for (let i = 0; i < sound.length; i++) sound[i] += back[i] * (i > 40 * RATE ? 1 : 0);
+  let inGap = null;
+  const heard = hear(sound, beats, {
+    taps: threeOnes(beats),
+    then: ({ now, grid, follower }) => {
+      if (now >= 38000 && !inGap) inGap = { sure: follower.sure, bpm: grid.bpm };
+    },
+  });
+  assert.equal(inGap.sure, false, 'not sure in the silence');
+  near(inGap.bpm, 110, 0.6, 'the tempo held through the silence');
+  assert.ok(worst(heard.errors) < 40, `still on the bar line when the band is back (worst ${worst(heard.errors).toFixed(0)} ms)`);
+  assert.ok(heard.follower.sure, 'sure again');
+});
+
+test('while it hears the beat, a tap near a beat only says which beat is the one', () => {
+  const beats = beatTimes(40, () => 100);
+  const sound = band(40, beats);
+  // At 0:20 the foot comes down on the THIRD beat of a bar, 30 ms early: that beat becomes the one.
+  const tap = beats[9 * 4 + 2] * 1000 - 30;
+  let after = null;
+  hear(sound, beats, {
+    taps: [...threeOnes(beats), tap],
+    then: ({ now, grid }) => {
+      if (!after && now > tap + 20) after = { one: grid.timeAt(Math.round(grid.beatAt(tap) / 4) * 4), bpm: grid.bpm };
+    },
+  });
+  near(after.one, beats[9 * 4 + 2] * 1000, 15, 'the bar line is on the beat as heard, not on the foot');
+  near(after.bpm, 100, 0.5, 'the tempo did not move');
+});
+
+test('a tap far from the beats it hears is believed: the bar line moves to the tap', () => {
+  const beats = beatTimes(40, () => 100);
+  const sound = band(40, beats);
+  // The foot comes down 0.4 of a beat (240 ms) after a beat: the listener must have been wrong.
+  const tap = beats[9 * 4] * 1000 + 240;
+  let after = null;
+  hear(sound, beats, {
+    taps: [...threeOnes(beats), tap],
+    then: ({ now, grid, follower }) => {
+      // Looked at most of a bar later: the tap still stands, so a clip started with it begins on it.
+      if (!after && now >= tap + 2000) after = { one: grid.timeAt(Math.round(grid.beatAt(tap) / 4) * 4), sure: follower.sure };
+    },
+  });
+  near(after.one, tap, 0.001, 'the bar line is the tap');
+  assert.equal(after.sure, false, 'and listening starts afresh from there');
+});
+
+test('two "one" taps in a row give the tempo, also while the listener moves the grid', () => {
+  const grid = new Grid({ bpm: 100 });
+  grid.one(0);
+  grid.follow(1, 601, 100.2); // the listener, between the taps
+  grid.follow(2, 1203, 100.1);
+  grid.one(2500); // a bar of 2500 ms: 96 bpm
+  near(grid.bpm, 96, 0.01, 'the tempo from the two taps');
+  near(grid.timeAt(4), 2500, 0.001, 'the bar line on the second');
+});
+
+test('with no tap it leaves the grid alone: a grid that merely started is not followed', () => {
+  const beats = beatTimes(30, () => 97);
+  const sound = band(30, beats);
+  const ear = new Ear(RATE);
+  const grid = new Grid({ bpm: 120 });
+  const follower = new Follower(ear, grid);
+  grid.start(1234); // a clip was pressed: the count runs, at the tempo typed in
+  for (let i = 0; i < sound.length; i += RATE / 100) {
+    ear.push(sound.subarray(i, i + RATE / 100), (i / RATE) * 1000);
+    follower.update();
+  }
+  assert.equal(grid.bpm, 120);
+  assert.equal(grid.timeAt(0), 1234);
+  assert.equal(follower.sure, false);
 });

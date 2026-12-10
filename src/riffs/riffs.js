@@ -1,13 +1,15 @@
 // Riffs: clips recorded once from a MIDI keyboard, started in time by a pedal, a key or a click.
 // The timing lives in core/ (no browser APIs, tested); this file is the page around it:
-// MIDI ports, the slots on screen, assignments, and what is kept in this browser.
+// MIDI ports, the audio input it listens to, the slots on screen, assignments, and what is kept in this browser.
 
 import { Grid, launch, MIN_BPM, MAX_BPM } from './core/grid.js';
 import { Deck, Stamper, bytesOf } from './core/deck.js';
 import { Take } from './core/take.js';
 import { Controls, readMessage, label } from './core/controls.js';
 import { EXAMPLES } from './core/examples.js';
+import { Ear, Follower } from './core/listen.js';
 import { PageSound } from './sound.js';
+import { Hearing } from './hear.js';
 
 const SLOTS = 8;
 /** Notes are handed to the port this far ahead of their time, so a busy page cannot make them late. */
@@ -34,7 +36,7 @@ function load() {
     // Nothing kept, or storage is closed to this page: start afresh.
   }
   const slots = Array.from({ length: SLOTS }, (_, i) => ({ ...blank(), ch: i % 16, ...(kept.slots?.[i] ?? {}) }));
-  return { bpm: 120, beatsPerBar: 4, quantize: 'bar', out: PAGE, input: '', thru: false, click: true, latching: false, wanted: false, assigns: {}, ...kept, slots };
+  return { bpm: 120, beatsPerBar: 4, quantize: 'bar', out: PAGE, input: '', thru: false, click: true, latching: false, wanted: false, hearIn: '', hearShift: 0, assigns: {}, ...kept, slots };
 }
 const state = load();
 let saving = 0;
@@ -57,6 +59,10 @@ state.slots.forEach((slot, i) => deck.set(i, { clip: slot.clip, mode: slot.mode,
 const controls = new Controls(state.assigns, state.latching);
 const stamper = new Stamper();
 const sound = new PageSound();
+const hearing = new Hearing();
+let ear = null; // while listening: what is heard, and what keeps the grid on it
+let follower = null;
+let tapped = false; // a tap has said where the beat is, since the page was opened
 
 let access = null; // the browser's MIDI ports, once allowed
 let rec = null; // { slot, take, start, clicked }: the recording going on
@@ -124,18 +130,23 @@ function silence() {
 
 // ---- What the controls do ----
 
-function tempoMoved() {
+function tempoMoved(keep = true) {
   state.bpm = Math.round(grid.bpm * 10) / 10;
   if (document.activeElement !== $('bpm')) $('bpm').value = state.bpm;
-  save();
+  if (keep) save();
 }
 
 function act(name, t) {
   if (name === 'tap') {
+    tapped = true;
     grid.tap(t);
+    follower?.reset(t);
     tempoMoved();
   } else if (name === 'one') {
-    grid.one(t);
+    // While listening, a tap near a beat it hears names that beat the one; otherwise the tap is the bar line.
+    tapped = true;
+    if (follower) follower.one(t);
+    else grid.one(t);
     tempoMoved();
     // A clip pressed together with "one" (a moment before it) starts on this bar line, not the next.
     for (const [i, at] of presses) {
@@ -277,6 +288,67 @@ function ports() {
     const to = state.out === PAGE ? 'the page’s own sound' : gone ? `"${state.out}", which is not connected` : `"${state.out}"`;
     $('midi-status').textContent = `Listening to ${heard} ${heard === 1 ? 'input' : 'inputs'}; sending to ${to}.`;
   } else $('midi-status').textContent = 'MIDI is not connected yet. The page’s own sound works without it.';
+}
+
+// ---- Listening to the band ----
+
+/** How long without sound coming in counts as the input having gone quiet (it sends silence, or nothing). */
+const DEAF_MS = 1000;
+
+/** Sound from the input: the ear takes it in, and once a beat the follower moves the grid to what was heard. */
+function onSound(samples, t) {
+  if (!ear) return;
+  // "Play clips earlier": the band is taken to be that much earlier than it was heard.
+  ear.push(samples, t - state.hearShift);
+  if (follower.update()) tempoMoved(false);
+}
+
+async function listen(on) {
+  hearing.stop();
+  ear = follower = null;
+  $('hear').checked = on;
+  $('hear-more').hidden = !on;
+  shown.heard = '';
+  if (!on) return;
+  $('hear-state').textContent = 'Asking the browser for the audio input…';
+  try {
+    if (!(await hearing.start(state.hearIn, onSound, () => listen(false).then(() => say('The audio input went away, so listening is off.'))))) return;
+  } catch (error) {
+    await listen(false);
+    const denied = error.name === 'NotAllowedError' || error.name === 'SecurityError';
+    return say(denied ? 'The browser did not allow the audio input. Allow the microphone for this site (the icon beside the address) and try again.' : 'No audio input could be opened.');
+  }
+  ear = new Ear(hearing.sampleRate);
+  follower = new Follower(ear, grid);
+  follower.seeded = tapped;
+  const inputs = await hearing.inputs().catch(() => []);
+  const usual = Object.assign(document.createElement('option'), { value: '', textContent: 'The computer’s usual input' });
+  $('hear-in').replaceChildren(usual, ...inputs.map(({ id, name }) => Object.assign(document.createElement('option'), { value: id, textContent: name })));
+  $('hear-in').value = inputs.some(({ id }) => id === state.hearIn) ? state.hearIn : '';
+  $('hear-in').title = hearing.label;
+}
+
+/** The level and what it makes of the beat, drawn when they change. */
+function drawHearing(now) {
+  if (!ear) return;
+  const deaf = now - hearing.lastSound > DEAF_MS;
+  // The meter is in decibels: from -60 (empty) to 0 (full).
+  const level = deaf ? 0 : Math.round(Math.min(1, Math.max(0, 1 + Math.log10(ear.level + 1e-9) / 3)) * 50) * 2;
+  const text = deaf || level === 0
+    ? 'No sound comes in.'
+    : !grid.running || !follower.seeded
+      ? 'Sound comes in. Tap “This is one” on three bars running; from there it keeps the beat by ear.'
+      : follower.sure
+        ? 'Hears the beat.'
+        : !follower.lost
+          ? 'Listening for the beat…'
+          : 'Cannot make out the beat: holding the tempo. If it has drifted when the beat is back, tap “This is one” on two bars running.';
+  const key = `${level}|${text}`;
+  if (shown.heard === key) return;
+  shown.heard = key;
+  $('level').style.width = `${level}%`;
+  $('hear-state').textContent = text;
+  $('hear-state').dataset.sure = String(Boolean(grid.running && follower.seeded && follower.sure && !deaf));
 }
 
 // ---- Assigning keys and pedals ----
@@ -489,7 +561,7 @@ const WORDS = {
   counting: 'Recording in',
   recording: 'Recording: press when done',
 };
-const shown = { place: '', beat: -1, slots: [] };
+const shown = { place: '', beat: -1, slots: [], heard: '' };
 
 /** What changes all the time: the count, and each slot's state. */
 function frame() {
@@ -522,6 +594,7 @@ function frame() {
     item.querySelector('.progress').style.width = `${progress}%`;
     item.querySelector('.rec').textContent = rec?.slot === i ? 'Done' : 'Record';
   });
+  drawHearing(now);
   requestAnimationFrame(frame);
 }
 
@@ -546,6 +619,7 @@ $('bpm').addEventListener('change', (event) => {
   const bpm = Number(event.target.value);
   if (!(bpm >= MIN_BPM && bpm <= MAX_BPM)) return (event.target.value = state.bpm);
   grid.setBpm(bpm, performance.now());
+  follower?.reset();
   state.bpm = bpm;
   save();
 });
@@ -555,6 +629,7 @@ $('beats').addEventListener('change', (event) => {
   tick();
   state.beatsPerBar = Number(event.target.value);
   grid.setBeatsPerBar(state.beatsPerBar, performance.now());
+  follower?.reset();
   save();
   drawDots();
   shown.place = '';
@@ -584,6 +659,26 @@ for (const id of ['thru', 'click', 'latching']) {
   });
 }
 $('connect').addEventListener('click', connect);
+
+// Listening is switched on by hand each time the page is opened: a browser wants a press before it listens.
+if (Hearing.possible) {
+  $('hear-shift').value = state.hearShift;
+  $('hear').addEventListener('change', (event) => listen(event.target.checked));
+  $('hear-in').addEventListener('change', (event) => {
+    state.hearIn = event.target.value;
+    save();
+    listen(true);
+  });
+  $('hear-shift').addEventListener('change', (event) => {
+    const shift = Number(event.target.value);
+    if (!(Math.abs(shift) <= 300)) return (event.target.value = state.hearShift);
+    state.hearShift = shift;
+    save();
+  });
+} else {
+  $('hear').disabled = true;
+  $('hear-no').hidden = false;
+}
 $('examples').addEventListener('click', () => {
   let next = 0;
   state.slots.forEach((slot, i) => {
@@ -602,7 +697,19 @@ $('examples').addEventListener('click', () => {
 window.addEventListener('pagehide', () => {
   silence();
   tick();
+  hearing.stop();
 });
+
+// For looking at the parts from the browser's console, and for checks without a band.
+window.riffsParts = {
+  grid,
+  get ear() {
+    return ear;
+  },
+  get follower() {
+    return follower;
+  },
+};
 
 if (!navigator.requestMIDIAccess) connect();
 else if (state.wanted) connect();

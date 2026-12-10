@@ -95,6 +95,27 @@ export class Grid {
   }
 
   /**
+   * The listener's correction: `beat` falls at time t, at this tempo. The count of beats and bars stays,
+   * and so do the "one" taps: two of them in a row still give the tempo when the listener has lost it.
+   */
+  follow(beat, t, bpm) {
+    this.bpm = clampBpm(bpm);
+    this.place(beat, t);
+  }
+
+  /**
+   * "This is one" while the listener holds the beat: the beat nearest the tap becomes the first of a bar.
+   * Neither the tempo nor where the beats fall changes, only how they are counted.
+   */
+  oneOnBeat(t) {
+    const beat = Math.round(this.beatAt(t));
+    const bar = Math.round(beat / this.beatsPerBar);
+    this.place(bar * this.beatsPerBar, this.timeAt(beat));
+    this.ones = [];
+    this.taps = [];
+  }
+
+  /**
    * A beat tap. The first of a count pulls the nearest beat onto the tap (or starts the count);
    * from the second on, the taps' spacing is the tempo.
    */
