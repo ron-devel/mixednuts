@@ -70,13 +70,26 @@ Bar lines count as in time within 80 ms, judged 100 ms before each (when a clip 
 - The message for a refused microphone was not seen in a browser (the headless one answers differently); a missing input was.
 - Tempo bent inside a passage without drums is the known weak spot. Tried and dropped: looking further for the beat the longer it is unsure (it did worse on the same recordings).
 
-## A model for the one (not tried)
+## A model for the one: Beat This! Live, tried offline
 
-What the listener cannot do is find the tempo and the first beat of a bar with no tap at all. That takes a trained model.
+What our listener cannot do is find the tempo and the first beat of a bar with no tap at all. That takes a trained model. The owner allowed its weights' host on 10 December 2026 and it was run on the same recordings. Not in the app yet.
 
-- **Beat This! Live** (`CPJKU/beat_this_live`, ISMIR 2026, code and weights under MIT): an online beat and downbeat tracker made for live use, three sizes (the plain one and "Zero" have a transformer 128 wide, "Large" 512), 50 frames a second. The abstract gives F1 on GTZAN of 86.7 for beats and 74.1 for downbeats, without saying for which size. The README warns that some training recordings are copyrighted, which matters if this becomes a product. The weights are on `cloud.cp.jku.at`, which the cloud environment does not allow: to try it, the owner allows that host, and the model is run on the same recordings as above and on one of the band, counting how often it finds the beat and the one. Its speed in a browser is not measured.
+- **What it is.** Beat This! Live (`CPJKU/beat_this_live`, ISMIR 2026, code and weights under MIT): a beat and downbeat tracker made for live use. It only looks back; every 20 ms it says how likely a beat and a first beat of a bar is now. Three sizes: the plain one and "Zero" (2.1 million numbers, 8 MB), and "Large" (20 million, 81 MB). The abstract gives F1 on GTZAN of 86.7 for beats and 74.1 for downbeats, without saying for which size. The README warns that some training recordings are copyrighted, which matters if this becomes a product.
+- **How it was run.** As the paper does for live use: one pass that only looks back, then its own peak picking that only looks back (`shifted_causal_local_max`). The checkpoints were loaded as plain weights only (they hold a file path besides numbers; nothing else was unpickled). Two opinions of the truth: the steady beat our own ear fits (beats only), and the offline Beat This! model (`final0`, which sees the whole recording and so is not for live use) for beats and for which beat is the one. The offline model is a relative of the live one, so the two can be wrong together; nobody checked the ones by ear.
+- **The 16 cases above** (four recordings, tempo bent three ways), no taps at all:
+
+  | | beats found (F, within 70 ms) against our ear / the offline model | downbeats (F) against the offline model | downbeats it named that are the offline model's one |
+  |---|---|---|---|
+  | plain (small) | 96.3 / 96.6 | 94.8 | 95.8% |
+  | Zero (small, 40 ms ahead) | 95.4 / 95.9 | 95.3 | 95.4% |
+  | Large | 96.9 / 97.5 | 96.4 | 97.6% |
+
+  It named the one rightly three bars running after a median of 6 s, in every case. Its beats sit about 12 ms after where our ear puts them.
+- **As the app needs it.** A grid made only from its beats and downbeats (the last nine beats give tempo and place, the last three downbeats vote on the one), asked 100 ms before each true bar line where that line is: in time (within 80 ms) at 94.6% of 1452 bar lines for the plain model, 94.8% for Zero, 96.8% for Large; the worst case 88%, median 12 to 14 ms. Our own listener, started with three taps: 96.2%, worst case 57%, and it cannot find the one. So the model without a single tap is level with our listener after three, and it does not lose the band for good when the tempo bends.
+- **The five recordings our test left out** (no steady beat to measure against; the offline model is the only truth here): four went very well (bar lines in time 95 to 100% for the plain model, 89 to 100% for Large), and one, a stripped-down song without drums at about 75 bpm, badly: beats F 71 (Large 77), bar lines in time 44% (48%). All five together: 90.2% for both sizes.
+- **Speed.** One pass over a whole recording took 23 to 43 s for 200 s of sound on one core of the cloud server (either size): 2 to 4 ms for each 20 ms frame. Run the way the repository streams it (the whole window looked at again at every step), one step of the small model took 68 ms with a window of 2.6 s, 130 ms with 5 s and 319 ms with the 10 s it was trained on (262 ms with the repository's cache for the attention), against the 20 ms there is; and the shorter windows agree less with the whole pass (0.86, 0.97, 0.99). So it is fast enough only if every frame is worked out once and kept, as the whole pass does, and that streaming code is still to be written.
+- **What it would take to use it.** The model exported for the browser (ONNX, run with WebAssembly or WebGPU) with the weights served from our own site (8 MB for the small ones), its input computed in the page (a mel spectrogram, 50 frames a second; each frame needs 23 ms of sound after its moment), and a grid like the one above in place of, or beside, our follower; "This is one" stays as the correction. Its speed in a browser is not measured. A recording of the band without a click is still the test that counts.
 - **Ableton's own Tempo Follower** (Live 11) follows a band's tempo from an audio input; its documentation says nothing about finding the first beat of a bar. Ableton only.
-- **Wanted from the owner:** a recording of the band without a click, best what the listener would hear (drum microphone, full mix or the bass signal).
 - If it moves into Ableton one day: a Max for Live device can set Live's tempo and start clips; an ordinary VST cannot. A web page cannot speak Ableton Link (it would need a small native helper). `core/listen.js` has no browser APIs, so it can move with the rest.
 
 ## Offered, not built
