@@ -102,34 +102,44 @@
   align-items: center;
 }
 .count {
+  position: relative;
   display: grid;
-  justify-items: center;
-  gap: 8px;
+  place-items: center;
+  justify-self: center;
   min-width: 150px;
 }
 .place {
+  position: relative;
   font-size: 64px;
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.dots {
-  display: flex;
-  gap: 6px;
+/* The bar drawn (bar.js): a ring round the count, or a track across the top. */
+.transport[data-look='ring'] .count {
+  width: 200px;
+  height: 200px;
 }
-.dots i {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--faint) 35%, transparent);
+.ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
-.dots i:first-child {
-  width: 16px;
-  height: 16px;
-  margin-top: -2px;
+.transport[data-look='ring'] .place {
+  font-size: 46px;
 }
-.dots i.lit {
-  background: var(--stage);
+.transport[data-look='ring'] .place[data-long='true'] {
+  font-size: 34px;
+}
+.track {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 52px;
+}
+.transport[data-look='ring'] .track,
+.transport[data-look='track'] .ring {
+  display: none;
 }
 .pads {
   display: flex;

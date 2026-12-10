@@ -94,6 +94,17 @@ What our listener cannot do is find the tempo and the first beat of a bar with n
 - **Ableton's own Tempo Follower** (Live 11) follows a band's tempo from an audio input; its documentation says nothing about finding the first beat of a bar. Ableton only.
 - If it moves into Ableton one day: a Max for Live device can set Live's tempo and start clips; an ordinary VST cannot. A web page cannot speak Ableton Link (it would need a small native helper). `core/listen.js` has no browser APIs, so it can move with the rest.
 
+## The bar on screen (v50)
+
+The owner: "The bar.beat is nice but can you think of other good visuals that will emphasize the one and at the same time show me where I am and relative to the bar length? (But please nothing that can cause seizures)".
+
+- **A ring** (the default) round the count: once round is one bar, the one is at the top. A dot goes round; a thin band grows behind it; a notch marks each beat. The one is a socket the dot lands in, and the socket grows a little through the last beat before the one, so the one is seen coming.
+- **A track** ("Show the bar as"): the same bar from left to right across the top, a socket at both ends (this bar's one and the next).
+- **Nothing blinks** (`src/riffs/bar.js`). The tempo goes up to 300, five beats a second; more than three flashes a second is what is unsafe for photosensitive epilepsy (WCAG 2.3.1). So the place is shown by position and size: the band of the bar just ended fades over 350 ms instead of vanishing, and the socket changes size, not brightness. The row of dots that lit one per beat is gone. With "reduce motion" set on the device, the dot steps from beat to beat and nothing fades or grows.
+- **When the one may be wrong** (the listener has lost the beat), the socket is drawn open and grey and so is the band.
+- Looked at in headless Chromium: light and dark, desktop and phone width, 2 beats at 300 and 12 beats at 30, a bar number of four digits, reduced motion. One drawing takes about 0.01 ms. Not seen moving by a person, and not on a stage from a distance.
+- Thought of, not built: a ball that bounces on every beat and highest into the one (good for the beat, poor for the place in the bar); the same ring filling the whole window for a stage view; marks for four-bar phrases round the ring.
+
 ## Offered, not built
 
 - A MIDI file out of and into a slot, so a clip can be edited in Ableton and brought back (the owner expects to edit clips there).

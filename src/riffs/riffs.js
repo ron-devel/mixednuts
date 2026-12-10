@@ -10,6 +10,7 @@ import { EXAMPLES } from './core/examples.js';
 import { Ear, Follower } from './core/listen.js';
 import { PageSound } from './sound.js';
 import { Hearing } from './hear.js';
+import { BarView } from './bar.js';
 
 const SLOTS = 8;
 /** Notes are handed to the port this far ahead of their time, so a busy page cannot make them late. */
@@ -36,7 +37,7 @@ function load() {
     // Nothing kept, or storage is closed to this page: start afresh.
   }
   const slots = Array.from({ length: SLOTS }, (_, i) => ({ ...blank(), ch: i % 16, ...(kept.slots?.[i] ?? {}) }));
-  return { bpm: 120, beatsPerBar: 4, quantize: 'bar', out: PAGE, input: '', thru: false, click: true, latching: false, wanted: false, hearIn: '', hearShift: 0, assigns: {}, ...kept, slots };
+  return { bpm: 120, beatsPerBar: 4, quantize: 'bar', out: PAGE, input: '', thru: false, click: true, latching: false, wanted: false, look: 'ring', hearIn: '', hearShift: 0, assigns: {}, ...kept, slots };
 }
 const state = load();
 let saving = 0;
@@ -60,6 +61,7 @@ const controls = new Controls(state.assigns, state.latching);
 const stamper = new Stamper();
 const sound = new PageSound();
 const hearing = new Hearing();
+const barView = new BarView($('ring'), $('track'));
 let ear = null; // while listening: what is heard, and what keeps the grid on it
 let follower = null;
 let tapped = false; // a tap has said where the beat is, since the page was opened
@@ -547,10 +549,6 @@ function drawRoll(canvas, clip) {
   }
 }
 
-function drawDots() {
-  $('dots').replaceChildren(...Array.from({ length: grid.beatsPerBar }, () => document.createElement('i')));
-}
-
 const WORDS = {
   empty: 'Empty',
   ready: 'Play',
@@ -561,7 +559,7 @@ const WORDS = {
   counting: 'Recording in',
   recording: 'Recording: press when done',
 };
-const shown = { place: '', beat: -1, slots: [], heard: '' };
+const shown = { place: '', bar: '', slots: [], heard: '' };
 
 /** What changes all the time: the count, and each slot's state. */
 function frame() {
@@ -572,7 +570,15 @@ function frame() {
   if (place !== shown.place) {
     shown.place = place;
     $('place').textContent = place;
-    [...$('dots').children].forEach((dot, index) => dot.classList.toggle('lit', grid.running && index === inBar - 1));
+    $('place').dataset.long = String(place.length > 5);
+  }
+  // The bar as a ring or a track: drawn anew while the count runs, and once when something else changes.
+  const per = grid.beatsPerBar;
+  const doubt = Boolean(follower?.lost);
+  const barKey = grid.running ? '' : `${state.look}|${per}|${doubt}|${$('ring').clientWidth}|${$('track').clientWidth}`;
+  if (grid.running || barKey !== shown.bar) {
+    shown.bar = barKey;
+    barView.draw({ look: state.look, running: grid.running, beats: per, pos: ((beat % per) + per) % per, beatMs: grid.beatMs, doubt });
   }
   state.slots.forEach((slot, i) => {
     let what = deck.state(i, beat);
@@ -601,8 +607,10 @@ function frame() {
 // ---- Setting up ----
 
 buildSlots();
-drawDots();
 drawAssigns();
+if (state.look !== 'track') state.look = 'ring';
+$('look').value = state.look;
+document.querySelector('.transport').dataset.look = state.look;
 $('bpm').value = state.bpm;
 $('beats').value = state.beatsPerBar;
 $('quantize').value = state.quantize;
@@ -631,12 +639,16 @@ $('beats').addEventListener('change', (event) => {
   grid.setBeatsPerBar(state.beatsPerBar, performance.now());
   follower?.reset();
   save();
-  drawDots();
   shown.place = '';
   state.slots.forEach((_, i) => drawSlot(i));
 });
 $('quantize').addEventListener('change', (event) => {
   state.quantize = event.target.value;
+  save();
+});
+$('look').addEventListener('change', (event) => {
+  state.look = event.target.value;
+  document.querySelector('.transport').dataset.look = state.look;
   save();
 });
 $('out').addEventListener('change', (event) => {
@@ -703,6 +715,7 @@ window.addEventListener('pagehide', () => {
 // For looking at the parts from the browser's console, and for checks without a band.
 window.riffsParts = {
   grid,
+  bar: barView,
   get ear() {
     return ear;
   },
