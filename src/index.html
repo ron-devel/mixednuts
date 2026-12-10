@@ -6,15 +6,53 @@
     <title>mixednuts</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="home.css" />
   </head>
   <body>
-    <main>
-      <h1>Hello, world! <span class="stage" hidden></span></h1>
-      <p>mixednuts is built and served by Cloudflare.</p>
-      <p><a href="/sim/">Watch the simulation →</a></p>
+    <main class="home">
+      <h1>mixednuts <span class="stage" hidden></span></h1>
+      <p class="lede">A bag of small things. Pick one, or let the bag choose.</p>
+      <ul class="nuts">
+        <li>
+          <a href="/sim/">
+            <span class="icon" aria-hidden="true">🌍</span>
+            <strong>The simulation</strong>
+            <span>A small world that runs on its own. Watch what its people get up to.</span>
+          </a>
+        </li>
+        <li>
+          <a href="/nuts/bonsai/">
+            <span class="icon" aria-hidden="true">🌳</span>
+            <strong>Bonsai timer</strong>
+            <span>A focus timer that grows a little tree while you work. No two are alike.</span>
+          </a>
+        </li>
+        <li>
+          <a href="/nuts/buried/">
+            <span class="icon" aria-hidden="true">🐿️</span>
+            <strong>Buried nuts</strong>
+            <span>The squirrel shows you where it hid them. Can you dig them all up again?</span>
+          </a>
+        </li>
+        <li>
+          <a href="/nuts/stars/">
+            <span class="icon" aria-hidden="true">✨</span>
+            <strong>Name a constellation</strong>
+            <span>Put a few stars in the sky and find out what the ancients called them.</span>
+          </a>
+        </li>
+      </ul>
+      <button class="shake" type="button">Shake the bag</button>
     </main>
     <footer class="version"></footer>
     <script src="build.js"></script>
     <script src="app.js"></script>
+    <script>
+      // Shake the bag: open a nut at random.
+      document.querySelector('.shake').addEventListener('click', () => {
+        const links = [...document.querySelectorAll('.nuts a')];
+        location.href = links[Math.floor(Math.random() * links.length)].href;
+      });
+    </script>
   </body>
 </html>

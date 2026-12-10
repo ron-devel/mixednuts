@@ -1,0 +1,58 @@
+/* Shared by the small nuts under /nuts/: a way back, a title, buttons. */
+.nut {
+  width: min(560px, 100%);
+  box-sizing: border-box;
+  padding: 24px 16px 56px;
+}
+.back {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  font-size: 14px;
+  color: var(--faint);
+  text-decoration: none;
+}
+.back:hover {
+  color: var(--text);
+}
+.nut h1 {
+  margin: 0 0 4px;
+  font-size: 26px;
+}
+.nut .lede {
+  margin: 0 0 18px;
+  color: var(--faint);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin: 14px 0;
+}
+.nut button {
+  font: inherit;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--faint) 50%, transparent);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.nut button:hover:not(:disabled) {
+  border-color: var(--stage);
+}
+.nut button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.nut button[aria-pressed='true'],
+.nut button.main {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+.nut .status {
+  min-height: 1.5em;
+  color: var(--faint);
+}

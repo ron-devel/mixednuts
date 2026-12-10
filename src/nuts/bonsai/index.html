@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bonsai timer · mixednuts</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/nuts/nut.css" />
+    <style>
+      canvas {
+        width: min(360px, 100%);
+        aspect-ratio: 1;
+        display: block;
+        margin: 0 auto;
+      }
+      .clock {
+        font-size: 44px;
+        font-variant-numeric: tabular-nums;
+        margin: 6px 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="back" href="/">← mixednuts</a>
+    <main class="nut">
+      <h1>Bonsai timer <span class="stage" hidden></span></h1>
+      <p class="lede">Pick a length and start. The tree grows while you work and flowers when you are done.</p>
+      <canvas width="360" height="360" role="img" aria-label="A bonsai tree that grows as the timer runs"></canvas>
+      <p class="clock" role="timer" aria-live="off">25:00</p>
+      <div class="row lengths" role="group" aria-label="Length">
+        <button type="button" data-min="5">5 min</button>
+        <button type="button" data-min="15">15 min</button>
+        <button type="button" data-min="25" aria-pressed="true">25 min</button>
+        <button type="button" data-min="50">50 min</button>
+      </div>
+      <div class="row">
+        <button type="button" class="main go">Start</button>
+        <button type="button" class="reset">New tree</button>
+      </div>
+      <p class="status" aria-live="polite"></p>
+    </main>
+    <footer class="version"></footer>
+    <script src="/build.js"></script>
+    <script src="/app.js"></script>
+    <script>
+      const canvas = document.querySelector('canvas');
+      const ctx = canvas.getContext('2d');
+      const clock = document.querySelector('.clock');
+      const go = document.querySelector('.go');
+      const status = document.querySelector('.status');
+      const SIZE = 360;
+      const scale = Math.min(window.devicePixelRatio || 1, 3);
+      canvas.width = canvas.height = SIZE * scale;
+      ctx.scale(scale, scale);
+
+      // A small seeded random source, so one tree keeps its shape for the whole session.
+      const random = (seed) => () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+
+      // The whole tree is planned up front; the timer only decides how much of it is drawn.
+      const DEPTH = 6;
+      function plan(seed) {
+        const r = random(seed);
+        const twigs = [];
+        const leaves = [];
+        const lean = (r() < 0.5 ? -1 : 1) * (0.25 + r() * 0.3);
+        (function branch(x, y, angle, length, width, depth) {
+          const x2 = x + Math.cos(angle) * length;
+          const y2 = y + Math.sin(angle) * length;
+          twigs.push({ x, y, x2, y2, width, depth });
+          if (depth === DEPTH) {
+            for (let i = 0; i < 3; i++) {
+              leaves.push({ x: x2 + (r() - 0.5) * 22, y: y2 + (r() - 0.5) * 16, size: 5 + r() * 5, at: r(), flower: r() < 0.22 });
+            }
+            return;
+          }
+          const shoots = depth > 0 && r() < 0.3 ? 3 : 2;
+          for (let i = 0; i < shoots; i++) {
+            const spread = (i - (shoots - 1) / 2) * 0.75 + (r() - 0.5) * 0.5;
+            // Bonsai reach sideways more than up: pull each shoot a little toward the horizon.
+            const next = angle + spread + Math.cos(angle) * 0.18;
+            branch(x2, y2, next, length * (0.66 + r() * 0.16), Math.max(1, width * 0.66), depth + 1);
+          }
+        })(SIZE / 2, 286, -Math.PI / 2 + lean, 62, 13, 0);
+        return { twigs, leaves };
+      }
+
+      const dark = window.matchMedia('(prefers-color-scheme: dark)');
+      function draw(tree, progress, done) {
+        ctx.clearRect(0, 0, SIZE, SIZE);
+        // Branches fill the first three quarters of the time, one level after another.
+        const wood = Math.min(1, progress / 0.75) * (DEPTH + 1);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = dark.matches ? '#a47551' : '#6b4226';
+        for (const t of tree.twigs) {
+          const part = Math.min(1, wood - t.depth);
+          if (part <= 0) continue;
+          ctx.lineWidth = t.width;
+          ctx.beginPath();
+          ctx.moveTo(t.x, t.y);
+          ctx.lineTo(t.x + (t.x2 - t.x) * part, t.y + (t.y2 - t.y) * part);
+          ctx.stroke();
+        }
+        // Leaves come out over the second half, flowers only at the very end.
+        const leafing = (progress - 0.5) / 0.5;
+        for (const leaf of tree.leaves) {
+          const grown = Math.min(1, (leafing - leaf.at * 0.8) / 0.2);
+          if (grown <= 0) continue;
+          ctx.fillStyle = done && leaf.flower ? '#f9a8d4' : dark.matches ? '#4ade80' : '#3f9b4b';
+          ctx.globalAlpha = 0.85;
+          ctx.beginPath();
+          ctx.arc(leaf.x, leaf.y, leaf.size * grown, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        // The pot, drawn last so the trunk sits in it.
+        ctx.fillStyle = dark.matches ? '#9a5b3c' : '#b4532a';
+        ctx.beginPath();
+        ctx.moveTo(SIZE / 2 - 70, 284);
+        ctx.lineTo(SIZE / 2 + 70, 284);
+        ctx.lineTo(SIZE / 2 + 54, 326);
+        ctx.lineTo(SIZE / 2 - 54, 326);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillRect(SIZE / 2 - 78, 276, 156, 12);
+      }
+
+      let tree = plan(Date.now() & 0xffffffff);
+      let minutes = 25;
+      let spent = 0; // milliseconds of running time before the current stretch
+      let since = 0; // when the current stretch began, or 0 when paused
+      let frame = 0;
+      const total = () => minutes * 60_000;
+      const elapsed = () => Math.min(total(), spent + (since ? Date.now() - since : 0));
+
+      function show() {
+        const left = Math.ceil((total() - elapsed()) / 1000);
+        const text = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+        clock.textContent = text;
+        const done = elapsed() >= total();
+        // A seedling shows before the start, so the pot is never empty.
+        draw(tree, Math.max(0.03, elapsed() / total()), done);
+        document.title = (since ? `${text} · ` : '') + document.title.replace(/^\d+:\d+ · /, '');
+        return done;
+      }
+      function tick() {
+        if (show()) return finish();
+        // A timeout as well as a frame, so the clock keeps going in a background tab.
+        frame = setTimeout(() => requestAnimationFrame(tick), 250);
+      }
+      function finish() {
+        spent = total();
+        since = 0;
+        show();
+        go.textContent = 'Start';
+        go.disabled = true;
+        status.textContent = 'Done. Your tree is in flower: time for a break.';
+        chime();
+      }
+      function chime() {
+        try {
+          const audio = new AudioContext();
+          [523.25, 659.25, 783.99].forEach((pitch, i) => {
+            const tone = audio.createOscillator();
+            const volume = audio.createGain();
+            tone.frequency.value = pitch;
+            volume.gain.setValueAtTime(0.0001, audio.currentTime + i * 0.25);
+            volume.gain.exponentialRampToValueAtTime(0.15, audio.currentTime + i * 0.25 + 0.03);
+            volume.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + i * 0.25 + 1.2);
+            tone.connect(volume).connect(audio.destination);
+            tone.start(audio.currentTime + i * 0.25);
+            tone.stop(audio.currentTime + i * 0.25 + 1.3);
+          });
+        } catch {
+          // No sound here: the flowers say it too.
+        }
+      }
+      function reset(fresh) {
+        clearTimeout(frame);
+        spent = since = 0;
+        if (fresh) tree = plan(Date.now() & 0xffffffff);
+        go.textContent = 'Start';
+        go.disabled = false;
+        status.textContent = '';
+        show();
+      }
+
+      go.addEventListener('click', () => {
+        if (since) {
+          spent = elapsed();
+          since = 0;
+          clearTimeout(frame);
+          go.textContent = 'Carry on';
+          status.textContent = 'Paused.';
+          show();
+        } else {
+          since = Date.now();
+          go.textContent = 'Pause';
+          status.textContent = '';
+          tick();
+        }
+      });
+      document.querySelector('.reset').addEventListener('click', () => reset(true));
+      document.querySelector('.lengths').addEventListener('click', (event) => {
+        const button = event.target.closest('button');
+        if (!button) return;
+        minutes = Number(button.dataset.min);
+        for (const other of document.querySelectorAll('.lengths button')) other.setAttribute('aria-pressed', String(other === button));
+        reset(false);
+      });
+      dark.addEventListener('change', show);
+      show();
+    </script>
+  </body>
+</html>

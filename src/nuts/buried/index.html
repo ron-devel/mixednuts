@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Buried nuts · mixednuts</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/nuts/nut.css" />
+    <style>
+      .field {
+        display: grid;
+        gap: 8px;
+        width: min(360px, 100%);
+        margin: 0 auto;
+      }
+      .nut .field button {
+        aspect-ratio: 1;
+        padding: 0;
+        border-radius: 14px;
+        font-size: clamp(18px, 7vw, 30px);
+        background: color-mix(in srgb, #8b5e34 22%, transparent);
+        border-color: color-mix(in srgb, #8b5e34 45%, transparent);
+      }
+      .nut .field button.found {
+        background: color-mix(in srgb, #4ade80 30%, transparent);
+        opacity: 1;
+      }
+      .nut .field button.empty {
+        background: none;
+        opacity: 0.6;
+      }
+      .nut .field button.missed {
+        opacity: 0.7;
+      }
+      .score {
+        display: flex;
+        justify-content: center;
+        gap: 18px;
+        margin: 0 0 14px;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="back" href="/">← mixednuts</a>
+    <main class="nut">
+      <h1>Buried nuts <span class="stage" hidden></span></h1>
+      <p class="lede">The squirrel shows where it hid its nuts, then covers them. Dig them all up. Three empty holes and it gives up on you.</p>
+      <p class="score"><span class="level">Round 1</span><span class="lives" aria-label="3 tries left">🐿️🐿️🐿️</span><span class="best"></span></p>
+      <div class="field" role="group" aria-label="The garden"></div>
+      <div class="row"><button type="button" class="main start">Start</button></div>
+      <p class="status" aria-live="polite"></p>
+    </main>
+    <footer class="version"></footer>
+    <script src="/build.js"></script>
+    <script src="/app.js"></script>
+    <script>
+      const field = document.querySelector('.field');
+      const start = document.querySelector('.start');
+      const status = document.querySelector('.status');
+      const KEY = 'mixednuts.buried.best';
+      const read = () => {
+        try {
+          return Number(localStorage.getItem(KEY)) || 0;
+        } catch {
+          return 0;
+        }
+      };
+      let best = read();
+      let round = 1;
+      let lives = 3;
+      let dug = 0; // nuts found this game
+      let hidden = new Set();
+      let left = 0;
+      let digging = false;
+      let timer = 0;
+
+      // Rounds get harder two ways: more nuts, and every second round a bigger garden.
+      const sizeOf = (n) => Math.min(6, 3 + Math.floor((n - 1) / 2));
+      const nutsOf = (n) => Math.min(n + 2, Math.floor((sizeOf(n) * sizeOf(n)) / 2));
+
+      function score() {
+        document.querySelector('.level').textContent = `Round ${round}`;
+        const lifeLine = document.querySelector('.lives');
+        lifeLine.textContent = '🐿️'.repeat(lives) || '💤';
+        lifeLine.setAttribute('aria-label', `${lives} ${lives === 1 ? 'try' : 'tries'} left`);
+        document.querySelector('.best').textContent = best ? `Best: ${best}` : '';
+      }
+      function lay() {
+        const size = sizeOf(round);
+        field.style.gridTemplateColumns = `repeat(${size}, 1fr)`;
+        field.replaceChildren();
+        for (let i = 0; i < size * size; i++) {
+          const hole = document.createElement('button');
+          hole.type = 'button';
+          hole.dataset.at = i;
+          hole.disabled = true;
+          hole.setAttribute('aria-label', `Row ${Math.floor(i / size) + 1}, column ${(i % size) + 1}`);
+          field.append(hole);
+        }
+      }
+      function play() {
+        clearTimeout(timer);
+        lay();
+        const holes = [...field.children];
+        hidden = new Set();
+        while (hidden.size < nutsOf(round)) hidden.add(Math.floor(Math.random() * holes.length));
+        left = hidden.size;
+        digging = false;
+        for (const at of hidden) holes[at].textContent = '🌰';
+        status.textContent = `Remember these ${left}…`;
+        start.hidden = true;
+        score();
+        timer = setTimeout(() => {
+          for (const hole of holes) {
+            hole.textContent = '';
+            hole.disabled = false;
+          }
+          digging = true;
+          status.textContent = `Dig up all ${left}.`;
+          holes[0].focus({ preventScroll: true });
+        }, 1100 + left * 280);
+      }
+      function over() {
+        digging = false;
+        for (const hole of field.children) {
+          if (hidden.has(Number(hole.dataset.at)) && !hole.classList.contains('found')) {
+            hole.textContent = '🌰';
+            hole.classList.add('missed');
+          }
+          hole.disabled = true;
+        }
+        const record = dug > best;
+        if (record) {
+          best = dug;
+          try {
+            localStorage.setItem(KEY, String(best));
+          } catch {
+            // Private windows may refuse: the score just isn't kept.
+          }
+        }
+        status.textContent = `The squirrel gives up. You dug up ${dug} ${dug === 1 ? 'nut' : 'nuts'}${record && dug ? ', your best yet' : ''}.`;
+        start.textContent = 'Play again';
+        start.hidden = false;
+        start.focus({ preventScroll: true });
+        score();
+      }
+
+      field.addEventListener('click', (event) => {
+        const hole = event.target.closest('button');
+        if (!hole || !digging || hole.disabled) return;
+        hole.disabled = true;
+        if (hidden.has(Number(hole.dataset.at))) {
+          hole.textContent = '🌰';
+          hole.classList.add('found');
+          dug++;
+          if (--left === 0) {
+            digging = false;
+            status.textContent = 'All of them! The squirrel hides some more…';
+            round++;
+            timer = setTimeout(play, 1300);
+          } else {
+            status.textContent = `${left} to go.`;
+          }
+        } else {
+          hole.textContent = '·';
+          hole.classList.add('empty');
+          lives--;
+          score();
+          if (lives === 0) over();
+          else status.textContent = `Nothing there. ${left} to go.`;
+        }
+      });
+      start.addEventListener('click', () => {
+        round = 1;
+        lives = 3;
+        dug = 0;
+        play();
+      });
+      lay();
+      score();
+    </script>
+  </body>
+</html>

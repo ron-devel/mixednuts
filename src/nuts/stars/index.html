@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Name a constellation · mixednuts</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/nuts/nut.css" />
+    <style>
+      canvas {
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        display: block;
+        border-radius: 14px;
+        cursor: crosshair;
+        touch-action: manipulation;
+      }
+      .legend {
+        min-height: 3em;
+        margin: 12px 0 0;
+      }
+    </style>
+  </head>
+  <body>
+    <a class="back" href="/">← mixednuts</a>
+    <main class="nut">
+      <h1>Name a constellation <span class="stage" hidden></span></h1>
+      <p class="lede">Tap the sky to place stars, three or more. The ancients had a name for every shape.</p>
+      <canvas width="560" height="420" role="img" aria-label="A night sky. Tap to place stars."></canvas>
+      <p class="legend" aria-live="polite"></p>
+      <div class="row">
+        <button type="button" class="scatter">Scatter some for me</button>
+        <button type="button" class="undo">Undo</button>
+        <button type="button" class="clear">Clear</button>
+        <button type="button" class="save">Save picture</button>
+      </div>
+    </main>
+    <footer class="version"></footer>
+    <script src="/build.js"></script>
+    <script src="/app.js"></script>
+    <script>
+      const canvas = document.querySelector('canvas');
+      const ctx = canvas.getContext('2d');
+      const legend = document.querySelector('.legend');
+      const W = 560;
+      const H = 420;
+      const MOST = 12;
+      const scale = Math.min(window.devicePixelRatio || 1, 3);
+      canvas.width = W * scale;
+      canvas.height = H * scale;
+      ctx.scale(scale, scale);
+
+      const sky = Array.from({ length: 140 }, () => ({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 1.1 + 0.2, a: Math.random() * 0.6 + 0.15 }));
+      let stars = [];
+
+      const KINDS = ['Patient', 'Lesser', 'Greater', 'Sleeping', 'Wandering', 'Lopsided', 'Hungry', 'Northern', 'Forgetful', 'Drowned', 'Laughing', 'Borrowed', 'Last', 'Second', 'Unfinished', 'Polite'];
+      const THINGS = ['Kettle', 'Heron', 'Ladder', 'Squirrel', 'Lantern', 'Ferryman', 'Walnut', 'Spoon', 'Goat', 'Weaver', 'Anchor', 'Umbrella', 'Beekeeper', 'Wheelbarrow', 'Moth', 'Chimney', 'Baker', 'Comb', 'Toad', 'Bell'];
+      const SEASONS = ['on the first cold night of autumn', 'low in the east before a spring dawn', 'straight overhead at midsummer', 'only in the week after the harvest', 'through the long nights of midwinter', 'just after sunset in early spring'];
+      const TALES = [
+        'Sailors steered by it when they wanted to arrive late.',
+        'It was put there, they say, so that somebody would finally look up.',
+        'Farmers planted beans when it rose and regretted it when it set.',
+        'Children were told it would wink at anyone who finished their supper.',
+        'Nobody agrees which way up it goes, and wars have nearly started over it.',
+        'It is said to be looking for the star next to it, which it lent out and never got back.',
+        'Shepherds counted it twice to be sure, and got a different number each time.',
+        'The old stories say it was a perfectly ordinary one of its kind until it was asked to hold still.',
+        'Travellers who see it are owed a favour, though the stories never say by whom.',
+      ];
+      // The name follows from the shape, so the same stars always get the same story.
+      function nameOf(points) {
+        let hash = 2166136261;
+        for (const p of points) {
+          hash = Math.imul(hash ^ Math.round(p.x / 4), 16777619);
+          hash = Math.imul(hash ^ Math.round(p.y / 4), 16777619);
+        }
+        const pick = (list, shift) => list[((hash >>> shift) >>> 0) % list.length];
+        return { name: `The ${pick(KINDS, 0)} ${pick(THINGS, 7)}`, season: pick(SEASONS, 14), tale: pick(TALES, 21) };
+      }
+
+      function draw() {
+        const night = ctx.createLinearGradient(0, 0, 0, H);
+        night.addColorStop(0, '#070b1e');
+        night.addColorStop(1, '#1b2452');
+        ctx.fillStyle = night;
+        ctx.fillRect(0, 0, W, H);
+        for (const s of sky) {
+          ctx.fillStyle = `rgba(255,255,255,${s.a})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (stars.length > 1) {
+          ctx.strokeStyle = 'rgba(190,210,255,0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          stars.forEach((s, i) => (i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y)));
+          ctx.stroke();
+        }
+        for (const s of stars) {
+          const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, 14);
+          glow.addColorStop(0, 'rgba(255,244,214,0.9)');
+          glow.addColorStop(1, 'rgba(255,244,214,0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 14, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fffaf0';
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        const named = stars.length >= 3 ? nameOf(stars) : null;
+        if (named) {
+          // On the picture too, so a saved sky carries its name.
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.font = 'italic 18px Georgia, serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(named.name, W / 2, H - 18);
+          legend.replaceChildren();
+          const strong = document.createElement('strong');
+          strong.textContent = `${named.name}.`;
+          legend.append(strong, ` Seen ${named.season}. ${named.tale}`);
+        } else {
+          legend.textContent = stars.length ? `${3 - stars.length} more to make a constellation.` : '';
+        }
+        document.querySelector('.undo').disabled = document.querySelector('.clear').disabled = !stars.length;
+        document.querySelector('.save').disabled = !named;
+        canvas.setAttribute('aria-label', named ? `A night sky with ${stars.length} stars joined up: ${named.name}` : 'A night sky. Tap to place stars.');
+      }
+
+      canvas.addEventListener('click', (event) => {
+        if (stars.length >= MOST) return;
+        const box = canvas.getBoundingClientRect();
+        stars.push({ x: ((event.clientX - box.left) / box.width) * W, y: ((event.clientY - box.top) / box.height) * H });
+        draw();
+      });
+      document.querySelector('.scatter').addEventListener('click', () => {
+        const count = 4 + Math.floor(Math.random() * 4);
+        stars = Array.from({ length: count }, () => ({ x: 60 + Math.random() * (W - 120), y: 50 + Math.random() * (H - 130) }));
+        // Joined left to right, so the line doesn't tangle.
+        stars.sort((a, b) => a.x - b.x);
+        draw();
+      });
+      document.querySelector('.undo').addEventListener('click', () => {
+        stars.pop();
+        draw();
+      });
+      document.querySelector('.clear').addEventListener('click', () => {
+        stars = [];
+        draw();
+      });
+      document.querySelector('.save').addEventListener('click', () => {
+        canvas.toBlob((blob) => {
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(blob);
+          link.download = `${nameOf(stars).name.toLowerCase().replaceAll(' ', '-')}.png`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        });
+      });
+      draw();
+    </script>
+  </body>
+</html>
