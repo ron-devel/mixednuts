@@ -2,6 +2,7 @@ node_modules
 dist
 .wrangler
 *.local
+__pycache__
 
 # Secrets never go into the repository.
 .env

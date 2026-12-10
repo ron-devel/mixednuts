@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Step speed</title>
+<pre id="out">running…</pre>
+<script type="module">
+  const query = new URLSearchParams(location.search);
+  const worker = new Worker('/bench/worker.js', { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    window.result = data;
+    document.getElementById('out').textContent = JSON.stringify(data, null, 2);
+  };
+  worker.postMessage({ model: query.get('model') ?? 'beat_this_live', threads: Number(query.get('threads') ?? 1), steps: Number(query.get('steps') ?? 3600) });
+</script>
