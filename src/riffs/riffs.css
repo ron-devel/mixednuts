@@ -1,0 +1,360 @@
+/* Riffs: clips started in time by a pedal or a key. Colours come from /style.css. */
+.riffs {
+  --go: #16a34a;
+  --wait: #d97706;
+  --rec: #dc2626;
+  place-items: start center;
+}
+@media (prefers-color-scheme: dark) {
+  .riffs {
+    --go: #4ade80;
+    --wait: #fbbf24;
+    --rec: #f87171;
+  }
+}
+.riffs main {
+  width: min(980px, 100%);
+  box-sizing: border-box;
+  padding: 44px 16px 72px;
+  text-align: left;
+}
+.riffs h1 {
+  margin: 0 0 4px;
+  font-size: 28px;
+}
+.riffs h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+.riffs .lede {
+  margin: 0 0 20px;
+  color: var(--faint);
+  max-width: 60ch;
+}
+.back {
+  position: fixed;
+  top: 12px;
+  left: 14px;
+  font-size: 14px;
+  color: var(--faint);
+  text-decoration: none;
+}
+.back:hover {
+  color: var(--text);
+}
+
+.riffs button,
+.riffs select,
+.riffs input {
+  font: inherit;
+  color: inherit;
+}
+.riffs button {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--faint) 50%, transparent);
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.riffs button:hover:not(:disabled) {
+  border-color: var(--stage);
+}
+.riffs button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.riffs select,
+.riffs input[type='number'],
+.riffs input[type='text'] {
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--faint) 40%, transparent);
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.riffs input[type='number'] {
+  width: 5.5em;
+}
+.riffs .row {
+  margin: 12px 0;
+}
+.riffs .hint,
+.riffs .status {
+  min-height: 1.4em;
+  margin: 10px 0 0;
+  color: var(--faint);
+  font-size: 14px;
+}
+
+/* The count, the big controls and the tempo. */
+.transport,
+.midi {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--faint) 30%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.transport {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 14px 24px;
+  align-items: center;
+}
+.count {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  min-width: 150px;
+}
+.place {
+  font-size: 64px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.dots {
+  display: flex;
+  gap: 6px;
+}
+.dots i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--faint) 35%, transparent);
+}
+.dots i:first-child {
+  width: 16px;
+  height: 16px;
+  margin-top: -2px;
+}
+.dots i.lit {
+  background: var(--stage);
+}
+.pads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.pad {
+  display: grid;
+  gap: 6px;
+  flex: 1 1 130px;
+}
+.riffs .big {
+  padding: 18px 10px;
+  border-radius: 14px;
+  font-size: 18px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.riffs .assign {
+  font-size: 13px;
+  padding: 3px 10px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.riffs .assign.set {
+  color: var(--text);
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--text) 45%, transparent);
+}
+.riffs .assign.learning {
+  color: #fff;
+  background: var(--stage);
+  border-color: var(--stage);
+}
+.settings {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  align-items: center;
+  font-size: 15px;
+}
+.transport .hint {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.hit {
+  animation: hit 0.25s ease-out;
+}
+@keyframes hit {
+  from {
+    background: var(--stage);
+  }
+}
+
+/* The slots. */
+.slots {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+.slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--faint) 30%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+.slot-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.slot .num {
+  font-weight: 700;
+  font-size: 18px;
+  min-width: 1.2em;
+  text-align: center;
+  color: var(--faint);
+}
+.slot .name {
+  flex: 1;
+  min-width: 0;
+}
+.riffs .fire {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 84px;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  border-width: 2px;
+}
+.fire .roll {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--text);
+  opacity: 0.55;
+}
+.fire .progress {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  background: color-mix(in srgb, var(--go) 30%, transparent);
+  border-right: 2px solid var(--go);
+}
+.slot:not([data-state='playing'], [data-state='looping'], [data-state='stopping']) .progress {
+  display: none;
+}
+.fire .what {
+  position: absolute;
+  left: 10px;
+  bottom: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+}
+.slot[data-state='empty'] .fire {
+  border-style: dashed;
+}
+.slot[data-state='empty'] .what {
+  color: var(--faint);
+  font-weight: 400;
+}
+.slot[data-state='waiting'] .fire {
+  border-color: var(--wait);
+  animation: pulse 0.5s ease-in-out infinite alternate;
+}
+.slot[data-state='playing'] .fire,
+.slot[data-state='looping'] .fire {
+  border-color: var(--go);
+}
+.slot[data-state='stopping'] .fire {
+  border-color: var(--wait);
+}
+.slot[data-state='counting'] .fire,
+.slot[data-state='recording'] .fire {
+  border-color: var(--rec);
+}
+.slot[data-state='recording'] .fire {
+  background: color-mix(in srgb, var(--rec) 20%, transparent);
+}
+@keyframes pulse {
+  to {
+    background: color-mix(in srgb, var(--wait) 25%, transparent);
+  }
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+}
+.tools button {
+  padding: 4px 10px;
+}
+.slot[data-state='counting'] .rec,
+.slot[data-state='recording'] .rec {
+  background: var(--rec);
+  border-color: var(--rec);
+  color: #fff;
+}
+.len {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.len .bars {
+  min-width: 3.6em;
+  text-align: center;
+}
+.len button {
+  padding: 2px 9px;
+}
+
+.midi {
+  margin-top: 22px;
+}
+.midi .status {
+  margin: 0 0 8px;
+}
+.check {
+  display: block;
+  margin-top: 8px;
+  font-size: 15px;
+}
+.help {
+  margin-top: 18px;
+  color: var(--faint);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.help summary {
+  cursor: pointer;
+  color: var(--text);
+}
+.help li {
+  margin: 6px 0;
+}
+
+@media (max-width: 600px) {
+  .transport {
+    grid-template-columns: 1fr;
+  }
+  .place {
+    font-size: 52px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hit,
+  .slot[data-state='waiting'] .fire {
+    animation: none;
+  }
+}

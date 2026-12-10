@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Riffs · mixednuts</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/riffs/riffs.css" />
+  </head>
+  <body class="riffs">
+    <a class="back" href="/">← mixednuts</a>
+    <main>
+      <h1>Riffs <span class="stage" hidden></span></h1>
+      <p class="lede">Record a riff, chords or a melody once. Then start it with a pedal or a key, in time, while your hands play something else.</p>
+
+      <section class="transport" aria-label="Tempo and bar">
+        <div class="count" aria-live="off">
+          <span class="place" id="place">–</span>
+          <span class="dots" id="dots" aria-hidden="true"></span>
+        </div>
+        <div class="pads">
+          <div class="pad">
+            <button type="button" class="big" id="one">This is one</button>
+            <button type="button" class="assign" data-control="one"></button>
+          </div>
+          <div class="pad">
+            <button type="button" class="big" id="tap">Tap</button>
+            <button type="button" class="assign" data-control="tap"></button>
+          </div>
+          <div class="pad">
+            <button type="button" class="big" id="stop">Stop all</button>
+            <button type="button" class="assign" data-control="stop"></button>
+          </div>
+        </div>
+        <div class="settings">
+          <label>Tempo <input type="number" id="bpm" min="30" max="300" step="0.1" inputmode="decimal" /></label>
+          <label>
+            Beats in a bar
+            <select id="beats">
+              <option>2</option>
+              <option>3</option>
+              <option>4</option>
+              <option>5</option>
+              <option>6</option>
+              <option>7</option>
+              <option>9</option>
+              <option>12</option>
+            </select>
+          </label>
+          <label>
+            Clips start
+            <select id="quantize">
+              <option value="bar">on the next bar</option>
+              <option value="beat">on the next beat</option>
+              <option value="off">at once</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint" id="hint" role="status"></p>
+      </section>
+
+      <p class="row"><button type="button" id="examples">Put example clips in the empty slots</button></p>
+      <ol class="slots" id="slots" aria-label="Clips"></ol>
+
+      <section class="midi" aria-label="MIDI">
+        <h2>MIDI</h2>
+        <p class="status" id="midi-status" role="status"></p>
+        <p class="row"><button type="button" id="connect">Connect MIDI</button></p>
+        <div class="settings">
+          <label>Send to <select id="out"></select></label>
+          <label>Listen to <select id="in"></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="thru" /> Pass on what I play to "Send to" (leave off when the keyboard already reaches your DAW)</label>
+        <label class="check"><input type="checkbox" id="click" /> Click from this page while recording</label>
+        <label class="check"><input type="checkbox" id="latching" /> My footswitches flip between on and off with each press (they send nothing on lifting)</label>
+      </section>
+
+      <details class="help">
+        <summary>How to use it</summary>
+        <ol>
+          <li><strong>Sound.</strong> Choose where the notes go under "Send to": a MIDI port your DAW listens to (on a Mac, the IAC Driver bus; on Windows, a loopback port such as loopMIDI), or this page's own sound to try it. Each clip has a channel, so each can play its own instrument.</li>
+          <li><strong>Record.</strong> Press Record on a slot. After a count-in, play on your MIDI keyboard; press Done (or the slot's pedal). The clip is as many whole bars as you played; − and + change that.</li>
+          <li><strong>Assign.</strong> Press "Assign" under a control or on a slot, then press the pedal, the key on your keyboard or a computer key that should do it.</li>
+          <li><strong>Start a song.</strong> Tap "This is one" on the first beat of three bars running (or four beats on Tap): that sets the tempo and where the bar starts.</li>
+          <li><strong>Play.</strong> Tap "This is one" again every four to eight bars: the bar line moves to your tap and the tempo follows the band. A clip you start begins on the next bar line, or at once when you press just after the line or together with the one.</li>
+        </ol>
+        <p>Keep this window visible while you play: a browser slows a page it cannot see. MIDI needs Chrome or Edge on a computer.</p>
+      </details>
+    </main>
+    <footer class="version"></footer>
+    <script src="/build.js"></script>
+    <script src="/app.js"></script>
+    <script type="module" src="/riffs/riffs.js"></script>
+  </body>
+</html>
