@@ -32,5 +32,11 @@ mkdirSync('dist/vendor/three/addons/controls', { recursive: true });
 for (const file of ['three.module.js', 'three.core.js']) cpSync(`node_modules/three/build/${file}`, `dist/vendor/three/${file}`);
 cpSync('node_modules/three/examples/jsm/controls/OrbitControls.js', 'dist/vendor/three/addons/controls/OrbitControls.js');
 cpSync('node_modules/three/LICENSE', 'dist/vendor/three/LICENSE');
+// onnxruntime-web runs the beat model of Riffs in the browser, from our own site: only the three files it
+// loads for plain WebAssembly (the package's other builds are bigger than Cloudflare takes for one file).
+mkdirSync('dist/vendor/ort', { recursive: true });
+for (const file of ['ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']) cpSync(`node_modules/onnxruntime-web/dist/${file}`, `dist/vendor/ort/${file}`);
+// The package has no licence file of its own (its files say MIT, Microsoft): the text is kept here.
+cpSync('scripts/onnxruntime-web.LICENSE', 'dist/vendor/ort/LICENSE');
 writeFileSync('dist/build.js', `window.BUILD = ${JSON.stringify(build)};\n`);
 console.log(`Built dist/: ${build.version || 'version not known'}, branch ${branch || 'not known'}, ${stage || 'real site'}`);

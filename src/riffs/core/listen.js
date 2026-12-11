@@ -244,7 +244,7 @@ export class Follower {
 }
 
 /** A fast Fourier transform for a size that is a power of two; works in place on (re, im). */
-function makeFft(size) {
+export function makeFft(size) {
   const bits = Math.log2(size);
   const reversed = new Uint32Array(size);
   for (let i = 0; i < size; i++) {

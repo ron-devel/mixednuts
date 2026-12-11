@@ -69,15 +69,24 @@
       </section>
 
       <section class="hear" aria-label="Listening to the band">
-        <label class="check"><input type="checkbox" id="hear" /> Listen to the band and keep the beat by ear <span class="tryout">try-out</span></label>
+        <label class="check"><input type="checkbox" id="hear" /> Listen to the band and keep the beat <span class="tryout">try-out</span></label>
         <p class="status" id="hear-no" hidden>This browser cannot listen to an audio input.</p>
         <div id="hear-more" hidden>
           <p class="heard"><span class="meter" aria-hidden="true"><i id="level"></i></span> <span id="hear-state" role="status"></span></p>
           <div class="settings">
+            <label>
+              Keep the beat
+              <select id="hear-by">
+                <option value="ear">by ear, after my taps</option>
+                <option value="model">with a model that finds the beat and the one</option>
+              </select>
+            </label>
             <label>Audio input <select id="hear-in"></select></label>
             <label>Play clips earlier by <input type="number" id="hear-shift" min="-300" max="300" step="5" inputmode="numeric" /> ms</label>
           </div>
-          <p class="status">The sound is only looked at here in the browser: it is not played back, kept or sent anywhere. You still tap where the bar starts; from there it follows what it hears.</p>
+          <p class="status by-ear">You still tap where the bar starts; from there it follows what it hears.</p>
+          <p class="status by-model">The model finds the tempo and the one by itself, a few seconds into a song. When its one is wrong, tap “This is one”: your tap then holds until the band has stopped for a while. It loads about 25 MB the first time and needs a fairly quick computer. Tried only with four beats in a bar.</p>
+          <p class="status">The sound is only looked at here in the browser: it is not played back, kept or sent anywhere.</p>
         </div>
       </section>
 
@@ -107,6 +116,7 @@
           <li><strong>See where you are.</strong> The ring is one bar: the dot goes round once a bar and lands in the socket at the top on the one, which grows a little as the dot comes near. "Show the bar as a track" lays the same bar out from left to right. Nothing blinks; with "reduce motion" set on your device the dot steps from beat to beat.</li>
           <li><strong>Play.</strong> Tap "This is one" again every four to eight bars: the bar line moves to your tap and the tempo follows the band. A clip you start begins on the next bar line, or at once when you press just after the line or together with the one.</li>
           <li><strong>Or let it listen.</strong> Tick "Listen to the band" and choose an audio input that carries the drums or the whole band, best without the sound of these clips in it. Start the song with three ones as before; from there it holds the beat by ear and you can stop tapping. It does not find the one by itself: when it counts the bar from the wrong beat, one tap on "This is one" puts that right. Where the band stops or no beat can be made out it keeps the tempo it had; if the band comes back at another tempo, tap "This is one" on two bars running. If clips sound late against the band, raise "Play clips earlier".</li>
+          <li><strong>Or let a model find the beat.</strong> Tick "Listen to the band" and choose "with a model that finds the beat and the one". It needs no taps: a few seconds into a song it has the tempo and where the bar starts, and it follows when the band speeds up or slows down. The ring's socket is grey and open until it has settled on a one. When its one is wrong, tap "This is one" on the right beat: it keeps your one until the band has stopped for about eight seconds. This is a try-out too.</li>
         </ol>
         <p>Keep this window visible while you play: a browser slows a page it cannot see. MIDI needs Chrome or Edge on a computer.</p>
       </details>

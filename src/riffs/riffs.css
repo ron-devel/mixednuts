@@ -75,6 +75,10 @@
 .riffs input[type='number'] {
   width: 5.5em;
 }
+/* A choice with long words must not make the page wider than a phone (the page's and the box's edges take 66px). */
+.riffs select {
+  max-width: calc(100vw - 72px);
+}
 .riffs .row {
   margin: 12px 0;
 }
@@ -407,6 +411,10 @@
   width: 0;
   height: 100%;
   background: var(--faint);
+}
+.hear [data-by='ear'] .by-model,
+.hear [data-by='model'] .by-ear {
+  display: none;
 }
 #hear-state {
   flex: 1 1 240px;

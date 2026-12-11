@@ -1,8 +1,10 @@
 # Beat This! Live, one frame at a time
 
-A speed check for Riffs (`design/riffs.md`): can the beat and downbeat model
+How the beat model in Riffs (`src/riffs/model/`, `design/riffs.md`) was made and checked. It began as a speed
+check: can the beat and downbeat model
 [Beat This! Live](https://github.com/CPJKU/beat_this_live) (its README: published at ISMIR 2026, code and weights under the MIT license) run live in
-a browser? Nothing here is part of the site: no weights are in this repository and the page does not load a model.
+a browser? It can, and since v51 the page uses the exported model. Nothing in this folder is part of the
+site, and the makers' checkpoints are not in the repository (the exported model is).
 
 The published code runs the model over a whole recording. Its own streaming code looks at the whole window
 again at every step and was 3 to 16 times too slow on one core; with its cache it also remembers 256 frames
@@ -19,6 +21,12 @@ where the model was trained to look back 512. So the step was written anew here.
   times it, and writes frames and expected answers for the browser check.
 - `bench/`: the browser check. A worker runs the exported step with onnxruntime-web (WebAssembly), keeps the
   memory in JavaScript, compares every answer with the whole pass and times every step.
+
+- `fixture.py`: writes `scripts/riffs-mel.fixture.json`, a few rows of the model's input as the makers' code
+  computes it, which the tests hold our own code (`src/riffs/core/mel.js`) to.
+- `chain.mjs`: the page's own chain in Node (resampler, input, the model file the site serves, peak picking,
+  tracker) over a raw recording, to compare with Python. Needs `npm install onnxruntime-node` in the working
+  folder (that package tries to reach a telemetry host of its maker's; it was blocked here, which is fine).
 
 ## Running it again
 

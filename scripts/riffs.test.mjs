@@ -6,6 +6,10 @@ import { Take } from '../src/riffs/core/take.js';
 import { Controls, readMessage, label, noteName } from '../src/riffs/core/controls.js';
 import { EXAMPLES } from '../src/riffs/core/examples.js';
 import { Ear, Follower } from '../src/riffs/core/listen.js';
+import { Peaks, Tracker, FORGET_MS } from '../src/riffs/core/beats.js';
+import { Resampler, Mel, BANDS, MODEL_RATE } from '../src/riffs/core/mel.js';
+import { Model } from '../src/riffs/core/model.js';
+import { readFileSync } from 'node:fs';
 
 // A small seeded random source, so a failing run can be repeated.
 const random = (seed) => () => {
@@ -488,4 +492,233 @@ test('with no tap it leaves the grid alone: a grid that merely started is not fo
   assert.equal(grid.bpm, 120);
   assert.equal(grid.timeAt(0), 1234);
   assert.equal(follower.sure, false);
+});
+
+// ---- A model that hears the beat: its peak picking, the grid kept from its beats, and its input ----
+
+test('a beat is called one frame after the model\'s number peaks, and not twice within five frames', () => {
+  const peaks = new Peaks();
+  const called = [];
+  const beats = [0, 0, 0, 3, 0, 0, 2.5, 0, 0, 0, 0.9, 0, 0, 0, 0, 4, 0];
+  const downs = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0];
+  beats.forEach((b, i) => {
+    const hit = peaks.push(b, downs[i]);
+    if (hit) called.push(hit);
+  });
+  // The peak at frame 3 is called at frame 4; the one at 6 is too soon after it; 0.9 is under the threshold;
+  // the one at 15 is a first beat (the downbeat number just before it is high enough).
+  assert.deepEqual(called, [{ frame: 4, down: false }, { frame: 16, down: true }]);
+});
+
+/** Beats as the model would report them: [{ t (ms), down }], the band's tempo at time t (s) being bpmAt(t). */
+function heardBeats(seconds, bpmAt, { one = 0, per = 4, from = 1 } = {}) {
+  return beatTimes(seconds, bpmAt).map((t, k) => ({ t: (t + from) * 1000, down: k % per === one }));
+}
+/** Feeds the beats to a tracker; returns how far (ms) the grid's bar line was from each of the band's from `judgeFrom` s on, asked 100 ms before it. */
+function track(beats, { grid = new Grid({ bpm: 120 }), tracker = new Tracker(grid), one = 0, per = 4, judgeFrom = 8, each = () => {} } = {}) {
+  const errors = [];
+  beats.forEach((beat, k) => {
+    if (k % per === one && beat.t / 1000 >= judgeFrom && grid.running) {
+      const now = grid.beatAt(beat.t - 100);
+      errors.push(grid.timeAt(Math.ceil(now / per) * per) - beat.t);
+    }
+    if (!beat.missed) tracker.beat(beat.t, beat.down);
+    each(beat, k, grid, tracker);
+  });
+  return { errors, grid, tracker };
+}
+const furthest = (errors) => Math.max(...errors.map(Math.abs));
+
+test('from the model\'s beats alone the grid gets the tempo and the one, with no tap', () => {
+  const beats = heardBeats(40, () => 97, { one: 2 });
+  const { errors, grid, tracker } = track(beats, { one: 2 });
+  near(grid.bpm, 97, 0.2, 'tempo');
+  assert.ok(errors.length > 10);
+  assert.ok(furthest(errors) < 5, `bar lines within 5 ms: ${furthest(errors)}`);
+  assert.ok(tracker.agreed && tracker.oneKnown && tracker.held(beats.at(-1).t));
+  assert.deepEqual(grid.count(beats.findLast((b) => b.down).t + 10), { bar: grid.count(beats.findLast((b) => b.down).t + 10).bar, beat: 1 });
+});
+
+test('it does so in three beats to the bar too', () => {
+  const grid = new Grid({ bpm: 120, beatsPerBar: 3 });
+  const { errors, tracker } = track(heardBeats(40, () => 140, { one: 1, per: 3 }), { grid, one: 1, per: 3 });
+  assert.ok(furthest(errors) < 5 && tracker.agreed, `bar lines within 5 ms: ${furthest(errors)}`);
+});
+
+test('it follows a band that speeds up, through beats the model missed or heard twice', () => {
+  const r = random(5);
+  const beats = heardBeats(90, (t) => 96 + t * 0.2);
+  // One beat in twelve is missed; after one in fifteen an extra one is heard a little later; all are a few ms off.
+  const messy = beats.flatMap((beat) => {
+    const jittered = { ...beat, t: beat.t + (r() * 2 - 1) * 12 };
+    if (r() < 1 / 12 && !beat.down) return [{ ...jittered, missed: true }];
+    return r() < 1 / 15 ? [jittered, { t: jittered.t + 110, down: false, extra: true }] : [jittered];
+  });
+  const grid = new Grid({ bpm: 120 });
+  const tracker = new Tracker(grid);
+  const errors = [];
+  let k = 0;
+  for (const beat of messy) {
+    if (!beat.extra) {
+      if (k % 4 === 0 && beat.t > 12000) errors.push(grid.timeAt(Math.ceil(grid.beatAt(beat.t - 100) / 4) * 4) - beat.t);
+      k++;
+    }
+    if (!beat.missed) tracker.beat(beat.t, beat.down);
+  }
+  const off = errors.filter((e) => Math.abs(e) > 60).length;
+  assert.ok(errors.length > 25 && off <= 1, `bar lines within 60 ms but for ${off} of ${errors.length}`);
+  assert.equal(tracker.moves, 0, 'the one is never renamed');
+});
+
+test('once it follows, one beat heard far off moves the grid by no more than a tenth of a beat', () => {
+  const beats = heardBeats(20, () => 100);
+  const { grid, tracker } = track(beats);
+  const last = beats.at(-1).t;
+  const late = last + 600 + 150; // the next beat, 150 ms late (a quarter of a beat)
+  const before = grid.beatAt(late);
+  tracker.beat(late, false);
+  near(grid.beatAt(late), before, 0.1 + 1e-9, 'the place at that moment');
+  assert.ok(Math.abs(grid.beatAt(late) - before) > 0.05, 'but it does move');
+});
+
+test('a tap on "This is one" overrules the model, and holds while the model keeps naming its own one', () => {
+  const beats = heardBeats(60, () => 104);
+  const grid = new Grid({ bpm: 120 });
+  const tracker = new Tracker(grid);
+  let tapped = false;
+  for (const [k, beat] of beats.entries()) {
+    tracker.beat(beat.t, beat.down);
+    // After 20 s, a tap 30 ms after the band's third beat: that beat is the one from now on.
+    if (!tapped && beat.t > 20000 && k % 4 === 2) {
+      const where = grid.beatAt(beat.t);
+      tracker.one(beat.t + 30);
+      tapped = true;
+      near(grid.beatAt(beat.t), Math.round(grid.beatAt(beat.t)), 0.02, 'the beats stay where they were heard');
+      assert.equal(Math.round(grid.beatAt(beat.t)) % 4, 0, 'the tapped beat is a one');
+      assert.ok(Math.abs(grid.beatAt(beat.t) - where) <= 2.01, 'by the smaller step');
+    } else if (tapped && k % 4 === 2) assert.equal(grid.count(beat.t + 10).beat, 1, `still the tapped one at ${Math.round(beat.t / 1000)} s`);
+  }
+  assert.ok(tapped && tracker.pinned && tracker.oneKnown && !tracker.agreed);
+  assert.equal(tracker.moves, 0);
+});
+
+test('the tap is let go when the band has stopped for a while: the next song is the model\'s again', () => {
+  const grid = new Grid({ bpm: 120 });
+  const tracker = new Tracker(grid);
+  const first = heardBeats(20, () => 104);
+  for (const beat of first) tracker.beat(beat.t, beat.down);
+  tracker.one(first.at(-2).t);
+  assert.ok(tracker.pinned);
+  // A short break keeps it; a long one does not.
+  tracker.idle(first.at(-1).t + FORGET_MS - 100);
+  assert.ok(tracker.pinned);
+  tracker.idle(first.at(-1).t + FORGET_MS + 100);
+  assert.ok(!tracker.pinned && !tracker.oneKnown);
+  const second = heardBeats(30, () => 88, { one: 3, from: 40 });
+  const { errors } = track(second, { grid, tracker, one: 3, judgeFrom: 50 });
+  assert.ok(furthest(errors) < 5 && tracker.agreed, `the new song's bar lines within 5 ms: ${furthest(errors)}`);
+});
+
+test('once settled, a stray first beat does not rename the one; three in a row on another beat do', () => {
+  const beats = heardBeats(60, () => 100);
+  // From 20 s one first beat is named a beat late; from 30 s the model names the third beat, every bar.
+  const strayAt = beats.findIndex((b, k) => b.t > 20000 && k % 4 === 1);
+  const changed = beats.map((beat, k) => {
+    if (k === strayAt - 1) return { ...beat, down: false };
+    if (k === strayAt) return { ...beat, down: true };
+    return beat.t > 30000 ? { ...beat, down: k % 4 === 2 } : beat;
+  });
+  const grid = new Grid({ bpm: 120 });
+  const tracker = new Tracker(grid);
+  let movesAt30 = -1;
+  for (const beat of changed) {
+    if (beat.t > 30000 && movesAt30 < 0) movesAt30 = tracker.moves;
+    tracker.beat(beat.t, beat.down);
+  }
+  assert.equal(movesAt30, 0, 'the stray one did not rename it');
+  assert.equal(tracker.moves, 1, 'three in a row did, once');
+  assert.equal(grid.count(changed.findLast((b) => b.down).t + 10).beat, 1);
+});
+
+test('a tap while no beat is held is the bar line itself, as without listening', () => {
+  const grid = new Grid({ bpm: 120 });
+  const tracker = new Tracker(grid);
+  tracker.one(5000);
+  assert.ok(grid.running && tracker.pinned);
+  assert.equal(grid.beatAt(5000), 0);
+  tracker.one(7000);
+  tracker.one(9000);
+  near(grid.bpm, 120, 0.01);
+  assert.equal(grid.beatAt(9000) % 4, 0);
+});
+
+test('the resampler keeps a tone\'s pitch and its place in time, whatever the pieces it comes in', () => {
+  for (const rate of [48000, 44100]) {
+    const tone = Float32Array.from({ length: rate }, (_, i) => Math.sin((2 * Math.PI * 440 * i) / rate));
+    const whole = new Resampler(rate).push(tone);
+    const r = random(3);
+    const pieces = new Resampler(rate);
+    const parts = [];
+    for (let i = 0; i < tone.length; ) {
+      const size = 1 + Math.floor(r() * 700);
+      parts.push(...pieces.push(tone.subarray(i, i + size)));
+      i += size;
+    }
+    assert.ok(whole.length > MODEL_RATE - 200 && whole.length <= MODEL_RATE, `${whole.length} samples for a second`);
+    assert.deepEqual(parts.length, whole.length);
+    let apart = 0;
+    let wrong = 0;
+    for (let j = 400; j < whole.length; j++) {
+      wrong = Math.max(wrong, Math.abs(whole[j] - Math.sin((2 * Math.PI * 440 * j) / MODEL_RATE)));
+      apart = Math.max(apart, Math.abs(whole[j] - parts[j]));
+    }
+    assert.ok(wrong < 2e-3, `from ${rate}: within ${wrong} of the tone itself`);
+    assert.ok(apart < 1e-6, 'pieces of any size give the same');
+  }
+});
+
+test('the resampler removes what 22050 samples a second cannot carry', () => {
+  const high = Float32Array.from({ length: 48000 }, (_, i) => Math.sin((2 * Math.PI * 15000 * i) / 48000));
+  const out = new Resampler(48000).push(high);
+  assert.ok(Math.max(...out.subarray(400).map(Math.abs)) < 1e-3);
+});
+
+test('the model\'s input is what its makers\' code computes', () => {
+  const want = JSON.parse(readFileSync(new URL('./riffs-mel.fixture.json', import.meta.url))).rows;
+  const sound = Float32Array.from({ length: MODEL_RATE }, (_, i) => {
+    const tone = (hz) => Math.sin((2 * Math.PI * hz * i) / MODEL_RATE);
+    return 0.5 * tone(220) + 0.3 * tone(3000) + 0.1 * tone(9000) * (i % 2205 < 1102 ? 1 : 0);
+  });
+  const rows = [];
+  const mel = new Mel();
+  for (let i = 0; i < sound.length; i += 300) mel.push(sound.subarray(i, i + 300), (row) => rows.push(row));
+  assert.equal(rows.length, 49); // 50 a second, the last still waiting for its sound
+  for (const [k, numbers] of Object.entries(want)) {
+    assert.equal(numbers.length, BANDS);
+    numbers.forEach((value, band) => near(rows[k][band], value, 2e-3, `row ${k}, band ${band}`));
+  }
+});
+
+test('the model\'s memory is kept as rings: each frame\'s keys go to its slot, the oldest are written over', async () => {
+  const manifest = { window: 4, head: 2, freqs: [1], memory: [{ name: 'conv0', shape: [1, 1, 2, 2] }, { name: 'k0', shape: [2, 1, 4, 2] }] };
+  const seen = [];
+  const ort = { Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } } };
+  let n = 0;
+  const session = {
+    async run(feeds) {
+      seen.push({ mask: [...feeds.mask.data], k0: [...feeds.k0.data], conv0: [...feeds.conv0.data], cos: feeds.cos.data[0] });
+      n++;
+      return { beat: { data: [n] }, downbeat: { data: [-n] }, conv0_next: { data: Float32Array.of(n, n, n, n) }, k0_new: { data: Float32Array.of(n, n, 10 * n, 10 * n) } };
+    },
+  };
+  const model = new Model(ort, session, manifest);
+  for (let i = 0; i < 6; i++) assert.deepEqual(await model.step(new Float32Array(2)), [i + 1, -(i + 1)]);
+  // Before the first frame nothing is remembered and every slot is masked.
+  assert.deepEqual(seen[0].mask, [-1e9, -1e9, -1e9, -1e9]);
+  assert.deepEqual(seen[2].mask, [0, 0, -1e9, -1e9]);
+  // What the sixth frame is given: slot 0 was written over by the fifth frame, slots 1 to 3 still hold frames 2 to 4;
+  // the second row's keys are ten times the first's.
+  assert.deepEqual(seen[5].k0, [5, 5, 2, 2, 3, 3, 4, 4, 50, 50, 20, 20, 30, 30, 40, 40]);
+  assert.deepEqual(seen[5].conv0, [5, 5, 5, 5]);
+  near(seen[3].cos, Math.cos(3), 1e-6, 'the frame number as an angle');
 });

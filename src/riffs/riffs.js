@@ -8,9 +8,11 @@ import { Take } from './core/take.js';
 import { Controls, readMessage, label } from './core/controls.js';
 import { EXAMPLES } from './core/examples.js';
 import { Ear, Follower } from './core/listen.js';
+import { Tracker } from './core/beats.js';
 import { PageSound } from './sound.js';
 import { Hearing } from './hear.js';
 import { BarView } from './bar.js';
+import { BeatModel } from './beat-model.js';
 
 const SLOTS = 8;
 /** Notes are handed to the port this far ahead of their time, so a busy page cannot make them late. */
@@ -37,7 +39,7 @@ function load() {
     // Nothing kept, or storage is closed to this page: start afresh.
   }
   const slots = Array.from({ length: SLOTS }, (_, i) => ({ ...blank(), ch: i % 16, ...(kept.slots?.[i] ?? {}) }));
-  return { bpm: 120, beatsPerBar: 4, quantize: 'bar', out: PAGE, input: '', thru: false, click: true, latching: false, wanted: false, look: 'ring', hearIn: '', hearShift: 0, assigns: {}, ...kept, slots };
+  return { bpm: 120, beatsPerBar: 4, quantize: 'bar', out: PAGE, input: '', thru: false, click: true, latching: false, wanted: false, look: 'ring', hearIn: '', hearShift: 0, hearBy: 'ear', assigns: {}, ...kept, slots };
 }
 const state = load();
 let saving = 0;
@@ -62,8 +64,28 @@ const stamper = new Stamper();
 const sound = new PageSound();
 const hearing = new Hearing();
 const barView = new BarView($('ring'), $('track'));
-let ear = null; // while listening: what is heard, and what keeps the grid on it
-let follower = null;
+let ear = null; // while listening: what is heard, and what keeps the grid on it:
+let follower = null; // by ear, from the taps on,
+let tracker = null; // or by the beats a model hears (then `model` runs it)
+let modelFailed = ''; // why the model stopped by itself, to say so once
+const model = new BeatModel({
+  onBeat(t, down) {
+    if (!tracker) return;
+    tracker.beat(t, down);
+    tempoMoved(false);
+    tick();
+  },
+  onEnd(why, detail) {
+    modelFailed =
+      why === 'slow'
+        ? `This computer could not keep up with the model${detail > 0 ? ` (it took ${Math.round(detail)} ms for every 20 ms of sound)` : ''}, so listening goes on by ear, after your taps.`
+        : 'The model could not be loaded, so listening goes on by ear, after your taps.';
+    if (why === 'error') console.warn('Riffs: the beat model stopped:', detail);
+    state.hearBy = 'ear';
+    save();
+    listen(true).then(() => say(modelFailed));
+  },
+});
 let tapped = false; // a tap has said where the beat is, since the page was opened
 
 let access = null; // the browser's MIDI ports, once allowed
@@ -143,11 +165,13 @@ function act(name, t) {
     tapped = true;
     grid.tap(t);
     follower?.reset(t);
+    tracker?.forget();
     tempoMoved();
   } else if (name === 'one') {
     // While listening, a tap near a beat it hears names that beat the one; otherwise the tap is the bar line.
     tapped = true;
-    if (follower) follower.one(t);
+    if (tracker) tracker.one(t);
+    else if (follower) follower.one(t);
     else grid.one(t);
     tempoMoved();
     // A clip pressed together with "one" (a moment before it) starts on this bar line, not the next.
@@ -302,12 +326,14 @@ function onSound(samples, t) {
   if (!ear) return;
   // "Play clips earlier": the band is taken to be that much earlier than it was heard.
   ear.push(samples, t - state.hearShift);
-  if (follower.update()) tempoMoved(false);
+  if (follower?.update()) tempoMoved(false);
+  if (tracker) model.push(samples, t - state.hearShift);
 }
 
 async function listen(on) {
   hearing.stop();
-  ear = follower = null;
+  model.stop();
+  ear = follower = tracker = null;
   $('hear').checked = on;
   $('hear-more').hidden = !on;
   shown.heard = '';
@@ -321,8 +347,16 @@ async function listen(on) {
     return say(denied ? 'The browser did not allow the audio input. Allow the microphone for this site (the icon beside the address) and try again.' : 'No audio input could be opened.');
   }
   ear = new Ear(hearing.sampleRate);
-  follower = new Follower(ear, grid);
-  follower.seeded = tapped;
+  const byModel = state.hearBy === 'model' && BeatModel.possible;
+  $('hear-by').value = byModel ? 'model' : 'ear';
+  $('hear-more').dataset.by = byModel ? 'model' : 'ear';
+  if (byModel) {
+    tracker = new Tracker(grid);
+    model.start(hearing.sampleRate);
+  } else {
+    follower = new Follower(ear, grid);
+    follower.seeded = tapped;
+  }
   const inputs = await hearing.inputs().catch(() => []);
   const usual = Object.assign(document.createElement('option'), { value: '', textContent: 'The computer’s usual input' });
   $('hear-in').replaceChildren(usual, ...inputs.map(({ id, name }) => Object.assign(document.createElement('option'), { value: id, textContent: name })));
@@ -336,7 +370,9 @@ function drawHearing(now) {
   const deaf = now - hearing.lastSound > DEAF_MS;
   // The meter is in decibels: from -60 (empty) to 0 (full).
   const level = deaf ? 0 : Math.round(Math.min(1, Math.max(0, 1 + Math.log10(ear.level + 1e-9) / 3)) * 50) * 2;
-  const text = deaf || level === 0
+  const text = tracker
+    ? modelSays(now, deaf || level === 0)
+    : deaf || level === 0
     ? 'No sound comes in.'
     : !grid.running || !follower.seeded
       ? 'Sound comes in. Tap “This is one” on three bars running; from there it keeps the beat by ear.'
@@ -350,7 +386,18 @@ function drawHearing(now) {
   shown.heard = key;
   $('level').style.width = `${level}%`;
   $('hear-state').textContent = text;
-  $('hear-state').dataset.sure = String(Boolean(grid.running && follower.seeded && follower.sure && !deaf));
+  const sure = tracker ? tracker.held(now) && tracker.oneKnown : grid.running && follower.seeded && follower.sure;
+  $('hear-state').dataset.sure = String(Boolean(sure && !deaf));
+}
+
+/** What the model makes of the band, in words. */
+function modelSays(now, silent) {
+  if (!model.ready) return 'Loading the model (about 25 MB the first time)…';
+  if (silent) return 'No sound comes in.';
+  const late = model.behind > 25 ? ' The model is running behind on this computer.' : '';
+  if (!tracker.held(now)) return (tracker.following ? 'Cannot make out the beat: holding the tempo.' : 'Listening for the beat…') + late;
+  if (tracker.pinned) return `Hears the beat. The one is where you tapped it.${late}`;
+  return (tracker.agreed ? 'Hears the beat and the one.' : 'Hears the beat; working out where the one is… (tap “This is one” to say so yourself)') + late;
 }
 
 // ---- Assigning keys and pedals ----
@@ -574,7 +621,8 @@ function frame() {
   }
   // The bar as a ring or a track: drawn anew while the count runs, and once when something else changes.
   const per = grid.beatsPerBar;
-  const doubt = Boolean(follower?.lost);
+  tracker?.idle(now);
+  const doubt = tracker ? !tracker.oneKnown : Boolean(follower?.lost);
   const barKey = grid.running ? '' : `${state.look}|${per}|${doubt}|${$('ring').clientWidth}|${$('track').clientWidth}`;
   if (grid.running || barKey !== shown.bar) {
     shown.bar = barKey;
@@ -628,6 +676,7 @@ $('bpm').addEventListener('change', (event) => {
   if (!(bpm >= MIN_BPM && bpm <= MAX_BPM)) return (event.target.value = state.bpm);
   grid.setBpm(bpm, performance.now());
   follower?.reset();
+  tracker?.forget();
   state.bpm = bpm;
   save();
 });
@@ -638,6 +687,7 @@ $('beats').addEventListener('change', (event) => {
   state.beatsPerBar = Number(event.target.value);
   grid.setBeatsPerBar(state.beatsPerBar, performance.now());
   follower?.reset();
+  tracker?.reset();
   save();
   shown.place = '';
   state.slots.forEach((_, i) => drawSlot(i));
@@ -681,6 +731,11 @@ if (Hearing.possible) {
     save();
     listen(true);
   });
+  $('hear-by').addEventListener('change', (event) => {
+    state.hearBy = event.target.value;
+    save();
+    listen(true);
+  });
   $('hear-shift').addEventListener('change', (event) => {
     const shift = Number(event.target.value);
     if (!(Math.abs(shift) <= 300)) return (event.target.value = state.hearShift);
@@ -710,6 +765,7 @@ window.addEventListener('pagehide', () => {
   silence();
   tick();
   hearing.stop();
+  model.stop();
 });
 
 // For looking at the parts from the browser's console, and for checks without a band.
@@ -722,6 +778,10 @@ window.riffsParts = {
   get follower() {
     return follower;
   },
+  get tracker() {
+    return tracker;
+  },
+  model,
 };
 
 if (!navigator.requestMIDIAccess) connect();
