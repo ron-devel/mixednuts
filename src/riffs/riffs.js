@@ -3,7 +3,7 @@
 // MIDI ports, the audio input it listens to, the slots on screen, assignments, and what is kept in this browser.
 
 import { Grid, launch, MIN_BPM, MAX_BPM } from './core/grid.js';
-import { Deck, Stamper, bytesOf } from './core/deck.js';
+import { Deck, Sequence, Stamper, bytesOf } from './core/deck.js';
 import { Take } from './core/take.js';
 import { Controls, readMessage, label } from './core/controls.js';
 import { EXAMPLES } from './core/examples.js';
@@ -30,7 +30,7 @@ const $ = (id) => document.getElementById(id);
 
 // ---- What is kept in this browser ----
 
-const blank = () => ({ name: '', clip: null, mode: 'once', ch: 0 });
+const blank = () => ({ name: '', clip: null, mode: 'once', ch: 0, seq: true });
 function load() {
   let kept = {};
   try {
@@ -59,6 +59,8 @@ function save() {
 const grid = new Grid({ bpm: state.bpm, beatsPerBar: state.beatsPerBar });
 const deck = new Deck(SLOTS);
 state.slots.forEach((slot, i) => deck.set(i, { clip: slot.clip, mode: slot.mode, ch: slot.ch }));
+const sequence = new Sequence(deck);
+state.slots.forEach((slot, i) => sequence.include(i, slot.seq !== false));
 const controls = new Controls(state.assigns, state.latching);
 const stamper = new Stamper();
 const sound = new PageSound();
@@ -92,6 +94,7 @@ let access = null; // the browser's MIDI ports, once allowed
 let rec = null; // { slot, take, start, clicked }: the recording going on
 let learning = null; // the name of the control waiting for its key or pedal
 const presses = new Map(); // slot → when it was last pressed
+let stepped = 0; // when "Next clip" was last pressed
 const through = new Map(); // notes passed on from the keyboard that are still down: key → [channel, note]
 
 function say(text) {
@@ -176,9 +179,19 @@ function act(name, t) {
     tempoMoved();
     // A clip pressed together with "one" (a moment before it) starts on this bar line, not the next.
     for (const [i, at] of presses) {
-      if (t - at <= TOGETHER_MS && deck.state(i, grid.beatAt(t)) === 'waiting') deck.move(i, launch(grid, at, state.quantize).start);
+      if (t - at > TOGETHER_MS) continue;
+      const { start } = launch(grid, at, state.quantize);
+      if (deck.state(i, grid.beatAt(t)) === 'waiting') deck.move(i, start);
+      if (at === stepped && i === sequence.last) sequence.move(start);
     }
-  } else if (name === 'stop') silence();
+  } else if (name === 'stop') {
+    // The first press ends the sound and keeps the sequence's place; a press when all is silent rewinds it.
+    const sounded = deck.busy || Boolean(rec);
+    const begun = sequence.last !== null;
+    silence();
+    if (!sounded) sequence.reset();
+    if (begun) say(sounded ? '“Next clip” carries on where it was. Press “Stop all” once more to go back to the first clip.' : '“Next clip” is back at the first clip.');
+  } else if (name === 'next') step(t);
   else if (name.startsWith('slot:')) press(Number(name.slice(5)), t);
   flash(name);
   tick();
@@ -193,6 +206,27 @@ function press(i, t) {
   const { start, line } = launch(grid, t, state.quantize);
   deck.trigger(i, grid.beatAt(t), start, line);
   presses.set(i, t);
+}
+
+/** A press on "Next clip": the next clip of the sequence starts on the line, and the one before it ends there. */
+function step(t) {
+  const i = sequence.next;
+  if (i === null) return say('No clip is in the sequence: record one first.');
+  if (rec?.slot === i) return finishRecording(true);
+  if (!out()) say(`"${state.out}" is not connected, so nothing sounds.`);
+  if (!grid.running) grid.start(t);
+  sequence.step(grid.beatAt(t), launch(grid, t, state.quantize).start);
+  presses.set(i, t);
+  stepped = t;
+}
+
+/** Makes a slot the one "Next clip" starts. */
+function makeNext(i) {
+  const slot = state.slots[i];
+  if (!slot.clip) return say(`Slot ${i + 1} is empty: record into it first.`);
+  if (slot.seq === false) return say(`Slot ${i + 1} is not in the sequence.`);
+  sequence.jump(i);
+  say(`“Next clip” now starts slot ${i + 1}.`);
 }
 
 // ---- Recording ----
@@ -410,7 +444,7 @@ function assign(name, what) {
   drawAssigns();
   say(what ? `${label(what)} is now ${nameOf(name)}.` : '');
 }
-const nameOf = (name) => ({ tap: 'Tap', one: 'This is one', stop: 'Stop all' })[name] ?? `slot ${Number(name.slice(5)) + 1}`;
+const nameOf = (name) => ({ tap: 'Tap', one: 'This is one', stop: 'Stop all', next: 'Next clip' })[name] ?? `slot ${Number(name.slice(5)) + 1}`;
 
 function drawAssigns() {
   for (const button of document.querySelectorAll('.assign')) {
@@ -486,7 +520,8 @@ function buildSlots() {
     item.dataset.slot = i;
     item.innerHTML = `
       <div class="slot-head">
-        <span class="num">${i + 1}</span>
+        <button type="button" class="num" title="Make this the next clip of the sequence" aria-label="Slot ${i + 1}: make it the next clip of the sequence">${i + 1}</button>
+        <span class="upnext">next</span>
         <input class="name" type="text" maxlength="40" placeholder="Name" aria-label="Name of slot ${i + 1}" />
         <button type="button" class="assign" data-control="slot:${i}"></button>
       </div>
@@ -500,6 +535,7 @@ function buildSlots() {
         <button type="button" class="mode" title="Played once, or round and round until pressed again"></button>
         <label>Ch <select class="ch" aria-label="MIDI channel">${Array.from({ length: 16 }, (_, c) => `<option value="${c}">${c + 1}</option>`).join('')}</select></label>
         <span class="len"><button type="button" class="less" aria-label="A bar shorter">−</button><span class="bars"></span><button type="button" class="more" aria-label="A bar longer">+</button></span>
+        <button type="button" class="seq" title="Whether “Next clip” plays this slot in its turn"></button>
         <button type="button" class="clear">Clear</button>
       </div>`;
     list.append(item);
@@ -511,6 +547,13 @@ function buildSlots() {
     });
     onPress(q('.fire'), (t) => act(`slot:${i}`, t));
     q('.rec').addEventListener('click', () => record(i));
+    q('.num').addEventListener('click', () => makeNext(i));
+    q('.seq').addEventListener('click', () => {
+      slot.seq = slot.seq === false;
+      sequence.include(i, slot.seq);
+      save();
+      drawSlot(i);
+    });
     q('.mode').addEventListener('click', () => {
       slot.mode = slot.mode === 'loop' ? 'once' : 'loop';
       deck.set(i, { mode: slot.mode });
@@ -564,6 +607,8 @@ function drawSlot(i) {
   const item = document.querySelector(`.slot[data-slot="${i}"]`);
   const q = (selector) => item.querySelector(selector);
   q('.mode').textContent = slot.mode === 'loop' ? 'Loop' : 'Once';
+  q('.seq').textContent = slot.seq === false ? 'Not in sequence' : 'In sequence';
+  q('.seq').setAttribute('aria-pressed', String(slot.seq !== false));
   q('.ch').value = slot.ch;
   const bars = slot.clip ? slot.clip.beats / grid.beatsPerBar : 0;
   q('.bars').textContent = slot.clip ? `${Number.isInteger(bars) ? bars : bars.toFixed(1)} ${bars === 1 ? 'bar' : 'bars'}` : '';
@@ -606,7 +651,7 @@ const WORDS = {
   counting: 'Recording in',
   recording: 'Recording: press when done',
 };
-const shown = { place: '', bar: '', slots: [], heard: '' };
+const shown = { place: '', bar: '', slots: [], heard: '', next: '' };
 
 /** What changes all the time: the count, and each slot's state. */
 function frame() {
@@ -648,6 +693,14 @@ function frame() {
     item.querySelector('.progress').style.width = `${progress}%`;
     item.querySelector('.rec').textContent = rec?.slot === i ? 'Done' : 'Record';
   });
+  // Which clip "Next clip" starts.
+  const upNext = sequence.next;
+  const nextKey = upNext === null ? '' : `${upNext}|${state.slots[upNext].name}`;
+  if (nextKey !== shown.next) {
+    shown.next = nextKey;
+    for (const item of document.querySelectorAll('.slot')) item.toggleAttribute('data-next', Number(item.dataset.slot) === upNext);
+    $('next-name').textContent = upNext === null ? '' : `${upNext + 1}${state.slots[upNext].name ? ` · ${state.slots[upNext].name}` : ''}`;
+  }
   drawHearing(now);
   requestAnimationFrame(frame);
 }
@@ -670,6 +723,7 @@ ports();
 onPress($('tap'), (t) => act('tap', t));
 onPress($('one'), (t) => act('one', t));
 onPress($('stop'), (t) => act('stop', t));
+onPress($('next'), (t) => act('next', t));
 
 $('bpm').addEventListener('change', (event) => {
   const bpm = Number(event.target.value);
@@ -771,6 +825,8 @@ window.addEventListener('pagehide', () => {
 // For looking at the parts from the browser's console, and for checks without a band.
 window.riffsParts = {
   grid,
+  deck,
+  sequence,
   bar: barView,
   get ear() {
     return ear;

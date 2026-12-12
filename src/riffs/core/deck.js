@@ -47,8 +47,28 @@ export class Deck {
     const fresh = { start, cursor: start, stopAt: null };
     if (!slot.play) slot.play = fresh;
     else if (slot.play.start > beat) slot.play = null;
-    else if (slot.mode === 'loop') slot.play.stopAt = slot.play.stopAt === null ? line : null;
+    else if (slot.mode === 'loop') Object.assign(slot.play, { stopAt: slot.play.stopAt === null ? line : null, chop: false, then: null });
     else slot.play = fresh;
+  }
+
+  /**
+   * Nothing of a slot sounds from beat `at` on: a clip that has not begun by then is called off, one that
+   * plays ends there, and so do its notes, however long they were played. (A sequence hands over this way:
+   * a long note of the old clip would otherwise end a note of the same pitch in the new one.)
+   */
+  endAt(i, at) {
+    const slot = this.slots[i];
+    if (slot.play) slot.play = slot.play.start >= at ? null : { ...slot.play, stopAt: at, chop: true, then: null };
+    for (const s of slot.sounding) s.off = Math.min(s.off, Math.max(at, s.on));
+  }
+
+  /** A slot's clip starts at beat `at`, whatever it does now: what it plays goes on until then and ends there. */
+  startAt(i, at) {
+    const slot = this.slots[i];
+    if (!slot.clip) return;
+    this.endAt(i, at);
+    if (slot.play) slot.play.then = at;
+    else slot.play = { start: at, cursor: at, stopAt: null };
   }
 
   /** Moves a clip that still waits for its line to another start (the bar line itself was moved). */
@@ -65,8 +85,10 @@ export class Deck {
   advance(now, to, late = Infinity) {
     const events = this.pending.splice(0);
     this.slots.forEach((slot, i) => {
-      const { clip, play } = slot;
-      if (clip && play) {
+      const { clip } = slot;
+      // Twice at most: a clip that ends at a beat and starts again there (see startAt) does both in one go.
+      while (clip && slot.play) {
+        const play = slot.play;
         const end = slot.mode === 'once' ? play.start + clip.beats : Infinity;
         const stop = Math.min(end, play.stopAt ?? Infinity);
         const upto = Math.min(to, stop);
@@ -83,11 +105,13 @@ export class Deck {
               slot.sounding.splice(held, 1);
             }
             events.push({ on: true, note: note.note, vel: note.vel, ch: slot.ch, slot: i, beat });
-            slot.sounding.push({ note: note.note, ch: slot.ch, on: beat, off: beat + Math.min(note.len, clip.beats) });
+            const off = Math.min(beat + Math.min(note.len, clip.beats), play.chop ? play.stopAt : Infinity);
+            slot.sounding.push({ note: note.note, ch: slot.ch, on: beat, off });
           }
         }
         play.cursor = Math.max(play.cursor, upto);
-        if (to >= stop) slot.play = null;
+        if (to < stop) break;
+        slot.play = play.then == null ? null : { start: play.then, cursor: play.then, stopAt: null };
       }
       slot.sounding = slot.sounding.filter((s) => {
         if (s.off >= to) return true;
@@ -123,19 +147,90 @@ export class Deck {
 }
 
 /**
- * Gives events their send times so that a note-off never reaches the instrument before its note-on:
- * a note-on may already be on its way with a time a little ahead when its note-off is decided.
+ * A sequence: one control that plays the next clip each time it is pressed. Its steps are the slots that
+ * hold a clip and are not left out, in their order; after the last comes the first. The place is kept as a
+ * slot, so that recording into a slot or clearing one in the middle of a song does not move it.
+ */
+export class Sequence {
+  constructor(deck) {
+    this.deck = deck;
+    this.left = new Set(); // slots left out of the sequence
+    this.reset();
+  }
+
+  /** Back to the first step. */
+  reset() {
+    this.place = 0; // the next step is the first one at or after this slot
+    this.last = null; // the slot it started last
+    this.due = -Infinity; // where that one starts
+    this.ending = []; // the slots it told to end there
+  }
+
+  /** Takes a slot into the sequence, or leaves it out. */
+  include(i, yes) {
+    if (yes) this.left.delete(i);
+    else this.left.add(i);
+  }
+
+  /** The slot the next press starts; null when no slot is a step. */
+  get next() {
+    const steps = this.deck.slots.map((slot, i) => i).filter((i) => this.deck.slots[i].clip && !this.left.has(i));
+    return steps.find((i) => i >= this.place) ?? steps[0] ?? null;
+  }
+
+  /** Makes a slot the next step. */
+  jump(i) {
+    this.place = i;
+  }
+
+  /**
+   * A press at `beat`: the next step starts at `start` (from launch()), and the step before it ends there
+   * if it still plays. A press before the step before has begun passes that one over. Returns the slot
+   * started, or null.
+   */
+  step(beat, start) {
+    const i = this.next;
+    if (i === null) return null;
+    if (this.due <= beat) this.ending = []; // the handover before this one is over
+    if (this.last !== null && this.last !== i) {
+      this.deck.endAt(this.last, start);
+      this.ending.push(this.last);
+    }
+    this.deck.startAt(i, start);
+    this.last = i;
+    this.due = start;
+    this.place = i + 1;
+    return i;
+  }
+
+  /** The line the last step waits for was moved (by a "This is one" tap): the handover moves with it. */
+  move(start) {
+    if (this.last === null) return;
+    for (const i of this.ending) this.deck.endAt(i, start);
+    const play = this.deck.slots[this.last].play;
+    if (play?.then != null) Object.assign(play, { stopAt: start, then: start });
+    else this.deck.move(this.last, start);
+    this.due = start;
+  }
+}
+
+/**
+ * Gives events their send times so that, for each key on each channel, the instrument gets them in the
+ * order they were decided, a millisecond apart at least. Two things are already on their way with times a
+ * little ahead when the next is decided:
+ * - a note-on, when its note-off is decided at once: the note-off waits for it;
+ * - a note cut short at a line (a sequence handing over), when the same note of the next clip starts on
+ *   that line: the new note-on waits for the old note-off, or that note-off would end the new note.
  */
 export class Stamper {
   constructor() {
-    this.lastOn = new Map();
+    this.last = new Map(); // key → the time of the last event stamped for it
   }
   /** `time` is when the event is due; returns the time to send it with (never before `now`). */
   stamp(event, time, now) {
     const key = event.ch * 128 + event.note;
-    let at = Math.max(now, time);
-    if (event.on) this.lastOn.set(key, at);
-    else at = Math.max(at, (this.lastOn.get(key) ?? -Infinity) + 1);
+    const at = Math.max(now, time, (this.last.get(key) ?? -Infinity) + 1);
+    this.last.set(key, at);
     return at;
   }
 }

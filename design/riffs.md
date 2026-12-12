@@ -128,6 +128,24 @@ The owner: "The bar.beat is nice but can you think of other good visuals that wi
 - Looked at in headless Chromium: light and dark, desktop and phone width, 2 beats at 300 and 12 beats at 30, a bar number of four digits, reduced motion. One drawing takes about 0.01 ms. Not seen moving by a person, and not on a stage from a distance.
 - Thought of, not built: a ball that bounces on every beat and highest into the one (good for the beat, poor for the place in the bar); the same ring filling the whole window for a stage view; marks for four-bar phrases round the ring.
 
+## The sequence (v52)
+
+The owner: "Now we can play one time clips on a midi trigger. Can we have a second mode. Sequence. Where it can play clips in sequence each time its triggered."
+
+Read as: one trigger that steps. (The other reading, one press that plays the clips one after another by itself, was not built.)
+
+- **"Next clip"** is a fourth control beside "This is one", Tap and "Stop all", with its own Assign. Each press starts the next clip of the sequence where any clip would start (on the line, or at once just after it), and the clip the sequence started before it ends there. The steps are the slots that hold a clip, in their order; after the last comes the first. With the clips set to Loop, one pedal takes a song from part to part.
+- **The slots are the steps**, so nothing new is recorded or stored for it. A slot's own pedal or key still plays it and does not move the sequence. A slot set to "Not in sequence" is passed over (a stab with its own pedal). The setting is kept with the slot.
+- **The place is shown**: the slot that comes next carries a mark, and the pad names it. A press on a slot's number makes that slot the next. "Stop all" ends the sound and keeps the place (a break in the middle of a song); pressed once more, when all is silent, it goes back to the first. The place is kept as a slot, not as a count, so recording or clearing a slot in the middle of a song does not shift it.
+- **The handover** (`Deck.endAt`, `Deck.startAt`, `Sequence` in `core/deck.js`). The old clip ends where the new one starts, not at the next line: a press just after a line starts the new clip on the line just passed, and the old one would otherwise play a whole bar over it. The old clip's notes end there too, however long they were played: clips that follow one another are mostly on one channel, and a long note's end would otherwise silence the same note in the new clip.
+- **A press a moment before the line** (within the 100 ms the page sends ahead) finds the old clip's note on that line already on its way. It cannot be unsent, so it is ended a millisecond after it began. Where the new clip starts with the same note on the same channel, that note-off would have ended the new note: `Stamper` now keeps the order for each key, so the new note-on goes 2 ms after the line. Found in review and reproduced before it was put right: presses 20 and 50 ms before the line left the new clip's first note 1 ms long.
+- **Known limit**: on such a press the old clip's notes on the line are sent as notes of 1 ms. An instrument with a quick attack may give a click there.
+- **Pressed twice before the line**, the clip that waited is called off and the one after it waits: never two waiting. This is also the way to skip a clip.
+- **Pressed with "This is one"**, the handover moves to that bar line like a single clip does.
+- **A sequence of one clip** starts it again on the line and plays on until then.
+- Checked: 7 tests of the sequence and 1 of the send times, and presses of the sequence added to the test that plays 60 random runs and looks for notes left sounding. In headless Chromium with stand-in MIDI ports (31 checks): the next clip began on the bar line (0.0 ms from it by the times handed to the port), the old one sent nothing from the line on and all its note-offs by it; the same loop in two slots on one channel, handed over six times with presses 46 ms, 17 ms and 108 ms before a line, 28 ms and 64 ms after one and in the middle of a bar: every note-on was followed by its own note-off and each new clip's first note lasted; left out, number, twice before the line, "Stop all" once and twice, a reload, a computer key, phone width. Not tried with a real pedal or a real instrument.
+- Thought of, not built: a pedal to go back one step; several sequences (one per song) — this belongs with sets of slots per song.
+
 ## Offered, not built
 
 - A MIDI file out of and into a slot, so a clip can be edited in Ableton and brought back (the owner expects to edit clips there).

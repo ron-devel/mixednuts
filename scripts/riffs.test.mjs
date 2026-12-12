@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Grid, launch, GRACE_MS } from '../src/riffs/core/grid.js';
-import { Deck, Stamper, bytesOf } from '../src/riffs/core/deck.js';
+import { Deck, Sequence, Stamper, bytesOf } from '../src/riffs/core/deck.js';
 import { Take } from '../src/riffs/core/take.js';
 import { Controls, readMessage, label, noteName } from '../src/riffs/core/controls.js';
 import { EXAMPLES } from '../src/riffs/core/examples.js';
@@ -223,6 +223,7 @@ test('whatever is pressed, and wherever the grid leaps, no note is left sounding
     const deck = new Deck(4);
     const clips = [riff, EXAMPLES[0].clip, EXAMPLES[1].clip, { beats: 8, notes: [{ at: 7.9, len: 6, note: 40, vel: 100 }] }];
     clips.forEach((clip, i) => deck.set(i, { clip, mode: i % 2 ? 'loop' : 'once', ch: i % 2 }));
+    const seq = new Sequence(deck);
     const left = new Map();
     let beat = 0;
     for (let step = 0; step < 400; step++) {
@@ -234,6 +235,10 @@ test('whatever is pressed, and wherever the grid leaps, no note is left sounding
       else if (what < 0.14) deck.cut(i);
       else if (what < 0.18) beat += (r() - 0.5) * 3; // a "one" tap moved the bar line
       else if (what < 0.19) sounding(deck.panic(), left);
+      else if (what < 0.25) seq.step(beat, r() < 0.2 ? Math.floor(beat / 4) * 4 : Math.ceil(beat / 4) * 4);
+      else if (what < 0.26) seq.move(beat + r());
+      else if (what < 0.27) seq.include(i, r() < 0.5);
+      else if (what < 0.28) seq.jump(i);
       beat += 0.2;
       sounding(deck.advance(beat, beat + 0.25, 0.4), left);
       for (const [key, count] of left) assert.ok(count >= 0, `seed ${seed}: an end before its beginning for ${key}`);
@@ -244,6 +249,139 @@ test('whatever is pressed, and wherever the grid leaps, no note is left sounding
   }
 });
 
+// ---- The sequence ----
+
+/** Plays a deck from `from` to `to` in small steps, as the page does, and returns the events. */
+function run(deck, from, to) {
+  const events = [];
+  for (let beat = from; beat < to - 1e-9; beat += 0.125) events.push(...deck.advance(beat, beat + 0.125));
+  return events;
+}
+const told = (events) => events.map((e) => `${e.on ? 'on' : 'off'} ${e.note} @${e.beat} s${e.slot}`);
+
+test('each press of the sequence starts the next clip and ends the one before', () => {
+  const deck = new Deck(4);
+  const one = (note) => ({ beats: 4, notes: [{ at: 0, len: 1, note, vel: 100 }] });
+  deck.set(0, { clip: one(40), mode: 'loop' });
+  deck.set(2, { clip: one(50), mode: 'loop' }); // slot 1 is empty: passed over
+  deck.set(3, { clip: one(60), mode: 'once' });
+  const seq = new Sequence(deck);
+  assert.equal(seq.next, 0);
+  assert.equal(seq.step(0, 0), 0);
+  assert.equal(seq.next, 2);
+  const first = run(deck, 0, 6);
+  assert.deepEqual(told(first), ['on 40 @0 s0', 'off 40 @1 s0', 'on 40 @4 s0', 'off 40 @5 s0']);
+  assert.equal(seq.step(6, 8), 2, 'pressed in the second bar: the next starts on the line');
+  assert.equal(deck.state(0, 6), 'stopping');
+  assert.equal(deck.state(2, 6), 'waiting');
+  assert.deepEqual(told(run(deck, 6, 14)), ['on 50 @8 s2', 'off 50 @9 s2', 'on 50 @12 s2', 'off 50 @13 s2']);
+  assert.equal(deck.state(0, 14), 'ready');
+  assert.equal(seq.step(14, 16), 3);
+  assert.equal(seq.next, 0, 'after the last comes the first');
+  assert.deepEqual(told(run(deck, 14, 24)), ['on 60 @16 s3', 'off 60 @17 s3']);
+  assert.equal(seq.step(24, 24), 0);
+  assert.deepEqual(told(run(deck, 24, 26)), ['on 40 @24 s0', 'off 40 @25 s0']);
+  seq.reset();
+  assert.equal(seq.next, 0);
+  assert.equal(new Sequence(new Deck(2)).step(0, 0), null, 'nothing to play');
+});
+
+test('where one clip hands over to the next, a held note ends on the line', () => {
+  const deck = new Deck(2);
+  // The old clip holds a note over the line; the new one starts with the same note on the same channel.
+  deck.set(0, { clip: { beats: 4, notes: [{ at: 3, len: 3, note: 40, vel: 100 }] }, mode: 'loop', ch: 0 });
+  deck.set(1, { clip: { beats: 4, notes: [{ at: 0, len: 2, note: 40, vel: 90 }] }, mode: 'loop', ch: 0 });
+  const seq = new Sequence(deck);
+  seq.step(0, 0);
+  const before = run(deck, 0, 3.5); // the long note sounds already
+  assert.deepEqual(told(before), ['on 40 @3 s0']);
+  seq.step(3.5, 4);
+  assert.deepEqual(told(run(deck, 3.5, 9)), ['off 40 @4 s0', 'on 40 @4 s1', 'off 40 @6 s1', 'on 40 @8 s1']);
+
+  // Decided before the long note began, it is cut short all the same.
+  const early = new Deck(2);
+  early.set(0, { clip: { beats: 4, notes: [{ at: 3, len: 3, note: 40, vel: 100 }] }, mode: 'once', ch: 0 });
+  early.set(1, { clip: { beats: 4, notes: [{ at: 0, len: 2, note: 40, vel: 90 }] }, mode: 'once', ch: 0 });
+  const seq2 = new Sequence(early);
+  seq2.step(0, 0);
+  run(early, 0, 1);
+  seq2.step(1, 4);
+  assert.deepEqual(told(run(early, 1, 9)), ['on 40 @3 s0', 'off 40 @4 s0', 'on 40 @4 s1', 'off 40 @6 s1']);
+});
+
+test('a sequence press just after the line ends the old clip there, not a bar later', () => {
+  const deck = new Deck(2);
+  deck.set(0, { clip: { beats: 4, notes: [{ at: 0, len: 2, note: 40, vel: 100 }, { at: 1, len: 1, note: 43, vel: 100 }] }, mode: 'loop' });
+  deck.set(1, { clip: { beats: 4, notes: [{ at: 0.5, len: 1, note: 52, vel: 100 }] }, mode: 'loop' });
+  const seq = new Sequence(deck);
+  seq.step(0, 0);
+  run(deck, 0, 4.125); // the old clip has begun its second turn
+  seq.step(4.125, 4); // a press within the grace: the start is the line just passed
+  const events = run(deck, 4.125, 8);
+  assert.deepEqual(told(events), ['off 40 @4 s0', 'on 52 @4.5 s1', 'off 52 @5.5 s1'], 'nothing more of the old clip, and its note ends');
+  assert.equal(deck.state(0, 5), 'ready');
+});
+
+test('pressed twice before the line, the sequence passes a clip over and never leaves two waiting', () => {
+  const deck = new Deck(3);
+  const one = (note) => ({ beats: 4, notes: [{ at: 0, len: 1, note, vel: 100 }] });
+  [40, 50, 60].forEach((note, i) => deck.set(i, { clip: one(note), mode: 'loop' }));
+  const seq = new Sequence(deck);
+  seq.step(0, 0);
+  run(deck, 0, 1.5);
+  seq.step(1.5, 4);
+  seq.step(2, 4);
+  assert.deepEqual([0, 1, 2].map((i) => deck.state(i, 2)), ['stopping', 'ready', 'waiting']);
+  assert.deepEqual(told(run(deck, 1.5, 6)), ['on 60 @4 s2', 'off 60 @5 s2']);
+  assert.equal(seq.next, 0);
+});
+
+test('the sequence keeps its place by slot, leaves out what it is told to, and can be sent to a slot', () => {
+  const deck = new Deck(5);
+  const clip = { beats: 4, notes: [{ at: 0, len: 1, note: 40, vel: 100 }] };
+  [0, 1, 2, 4].forEach((i) => deck.set(i, { clip }));
+  const seq = new Sequence(deck);
+  seq.include(4, false); // a stab, played by its own pedal
+  seq.step(0, 0);
+  assert.equal(seq.next, 1);
+  deck.trigger(4, 0.5, 4, 4); // a press on another slot does not move the place
+  assert.equal(seq.next, 1);
+  deck.set(1, { clip: null }); // cleared in the middle of the song
+  assert.equal(seq.next, 2);
+  deck.set(3, { clip }); // recorded in the middle of the song
+  seq.step(1, 4);
+  assert.equal(seq.next, 3);
+  seq.step(5, 8);
+  assert.equal(seq.next, 0, 'slot 5 is left out, so the first comes next');
+  seq.jump(2);
+  assert.equal(seq.next, 2);
+  seq.include(4, true);
+  seq.jump(4);
+  assert.equal(seq.next, 4);
+});
+
+test('a sequence of one clip starts it again on the line, playing on until then', () => {
+  const deck = new Deck(1);
+  deck.set(0, { clip: { beats: 8, notes: [{ at: 0, len: 1, note: 40, vel: 100 }, { at: 3, len: 2, note: 45, vel: 100 }] }, mode: 'loop' });
+  const seq = new Sequence(deck);
+  seq.step(0, 0);
+  run(deck, 0, 2);
+  seq.step(2, 4);
+  assert.deepEqual(told(run(deck, 2, 8)), ['on 45 @3 s0', 'off 45 @4 s0', 'on 40 @4 s0', 'off 40 @5 s0', 'on 45 @7 s0']);
+});
+
+test('when the line is moved under a waiting step, the handover moves with it', () => {
+  const deck = new Deck(2);
+  deck.set(0, { clip: { beats: 4, notes: [{ at: 0, len: 1, note: 40, vel: 100 }, { at: 2, len: 1, note: 41, vel: 100 }] }, mode: 'loop' });
+  deck.set(1, { clip: { beats: 4, notes: [{ at: 0, len: 1, note: 50, vel: 100 }] }, mode: 'loop' });
+  const seq = new Sequence(deck);
+  seq.step(0, 0);
+  run(deck, 0, 5.25);
+  seq.step(5.25, 8);
+  seq.move(5.5); // "This is one", tapped with the press
+  assert.deepEqual(told(run(deck, 5.25, 7)), ['on 50 @5.5 s1', 'off 50 @6.5 s1'], 'the old clip plays nothing after the new line');
+});
+
 test('a note-off is never sent before its note-on', () => {
   const stamper = new Stamper();
   const on = { on: true, note: 60, ch: 0 };
@@ -252,6 +390,19 @@ test('a note-off is never sent before its note-on', () => {
   assert.equal(stamper.stamp(off, 1000, 1010), 1081, 'its end, decided at once, waits for it');
   assert.equal(stamper.stamp(on, 900, 1200), 1200, 'nothing is sent into the past');
   assert.equal(stamper.stamp({ on: false, note: 61, ch: 0 }, 1300, 1200), 1300);
+});
+
+test('a note that starts where the same note was cut short waits for that note-off', () => {
+  // A press on the sequence 50 ms before the line: the old loop's note on the line is already on its way.
+  const stamper = new Stamper();
+  const on = { on: true, note: 40, ch: 0 };
+  const off = { on: false, note: 40, ch: 0 };
+  assert.equal(stamper.stamp(on, 2000, 1900), 2000, 'the old clip, sent ahead');
+  // Decided at 1950, in the deck's order: the old note ends on the line, the new one starts there.
+  assert.equal(stamper.stamp(off, 2000, 1950), 2001, 'the old note cannot end before it began');
+  assert.equal(stamper.stamp(on, 2000, 1950), 2002, 'the new note comes after that end, not before it');
+  assert.equal(stamper.stamp(off, 2500, 2400), 2500, 'and ends in its own time');
+  assert.equal(stamper.stamp({ on: true, note: 40, ch: 1 }, 2000, 1950), 2000, 'another channel is not held up');
 });
 
 // ---- Recording ----

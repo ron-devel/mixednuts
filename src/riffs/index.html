@@ -30,6 +30,10 @@
             <button type="button" class="assign" data-control="tap"></button>
           </div>
           <div class="pad">
+            <button type="button" class="big" id="next">Next clip <span class="which" id="next-name"></span></button>
+            <button type="button" class="assign" data-control="next"></button>
+          </div>
+          <div class="pad">
             <button type="button" class="big" id="stop">Stop all</button>
             <button type="button" class="assign" data-control="stop"></button>
           </div>
@@ -115,6 +119,7 @@
           <li><strong>Start a song.</strong> Tap "This is one" on the first beat of three bars running (or four beats on Tap): that sets the tempo and where the bar starts.</li>
           <li><strong>See where you are.</strong> The ring is one bar: the dot goes round once a bar and lands in the socket at the top on the one, which grows a little as the dot comes near. "Show the bar as a track" lays the same bar out from left to right. Nothing blinks; with "reduce motion" set on your device the dot steps from beat to beat.</li>
           <li><strong>Play.</strong> Tap "This is one" again every four to eight bars: the bar line moves to your tap and the tempo follows the band. A clip you start begins on the next bar line, or at once when you press just after the line or together with the one.</li>
+          <li><strong>Play clips one after another.</strong> "Next clip" starts the next clip in the row each time you press it, on the line, and ends the one before it there; after the last comes the first. Give it a pedal with "Assign" and one pedal takes you through a song: with the clips set to Loop, each plays until you press again. The slot that comes next is marked "next"; press a slot's number to make that one the next. "Stop all" ends the sound and keeps the place; pressed once more, when all is silent, it goes back to the first. A slot set to "Not in sequence" is passed over, so it can keep a pedal of its own. Pressed twice before the line, it skips a clip.</li>
           <li><strong>Or let it listen.</strong> Tick "Listen to the band" and choose an audio input that carries the drums or the whole band, best without the sound of these clips in it. Start the song with three ones as before; from there it holds the beat by ear and you can stop tapping. It does not find the one by itself: when it counts the bar from the wrong beat, one tap on "This is one" puts that right. Where the band stops or no beat can be made out it keeps the tempo it had; if the band comes back at another tempo, tap "This is one" on two bars running. If clips sound late against the band, raise "Play clips earlier".</li>
           <li><strong>Or let a model find the beat.</strong> Tick "Listen to the band" and choose "with a model that finds the beat and the one". It needs no taps: a few seconds into a song it has the tempo and where the bar starts, and it follows when the band speeds up or slows down. The ring's socket is grey and open until it has settled on a one. When its one is wrong, tap "This is one" on the right beat: it keeps your one until the band has stopped for about eight seconds. This is a try-out too.</li>
         </ol>

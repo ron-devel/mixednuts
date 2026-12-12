@@ -223,12 +223,45 @@
   gap: 8px;
   align-items: center;
 }
-.slot .num {
+.riffs .slot .num {
   font-weight: 700;
   font-size: 18px;
-  min-width: 1.2em;
+  min-width: 1.9em;
+  padding: 2px 4px;
   text-align: center;
   color: var(--faint);
+  border-color: transparent;
+  background: none;
+}
+.riffs .slot[data-next] .num {
+  color: var(--text);
+  border-color: var(--stage);
+}
+.slot .upnext {
+  display: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: #fff;
+  background: var(--stage);
+}
+.slot[data-next] .upnext {
+  display: inline;
+}
+.tools .seq[aria-pressed='false'] {
+  color: var(--faint);
+  border-style: dashed;
+}
+.big .which {
+  display: block;
+  min-height: 1.3em;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .slot .name {
   flex: 1;
